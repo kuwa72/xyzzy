@@ -1,7 +1,7 @@
 # WSL (Windows Subsystem for Linux)
 
 Windows 上で動く xyzzy から、WSL 内のファイル・シェル・ツールを透過的に使う機能です。
-Windows 10 / 11 どちらでも動きます (Windows 10 の場合は設定が必要、下記参照)。
+Windows 10 / 11 どちらでも設定なしで動きます (UNC プレフィックスの違いは自動検出、下記参照)。
 
 概要
 ----
@@ -89,7 +89,7 @@ WSL 統合の基本は「パスが判断する」です。
 | 変数 | 既定 | 内容 |
 |---|---|---|
 | `*wsl-distribution*` | `nil` | 既定のディストロ名。パス・レジストリから拾えないときに使われます。 |
-| `*wsl-unc-prefix*` | `"\\\\wsl.localhost"` | WSL ルートへの UNC プレフィックス。Windows 10 では `"\\\\wsl$"` を設定します。 |
+| `*wsl-unc-prefix*` | `nil` | WSL ルートへの UNC プレフィックス。`nil` (既定) なら `\\wsl.localhost` (Windows 11) と `\\wsl$` (Windows 10) を自動検出します。固定したいときだけ設定します。 |
 | `*wsl-path-prefix*` | `"/mnt/"` | Windows ドライブがマウントされる Linux 側プレフィックス (例: `/mnt/c`)。 |
 | `*wsl-command*` | `"wsl.exe"` | WSL を起動する実行ファイル。 |
 | `*wsl-project-distro*` | `nil` | カレントバッファのディストロ (バッファローカル、`wsl-open-directory` が設定)。 |
@@ -111,7 +111,13 @@ Windows 10 の場合
 -----------------
 
 Windows 10 では WSL の UNC プレフィックスは `\wsl.localhost` ではなく `\wsl$`
-です。`~/.xyzzy` に以下を書いてください。
+ですが、**設定は不要です**。`*wsl-unc-prefix*` が `nil` (既定) のとき、
+xyzzy は UNC パスを構築する際に `\\wsl.localhost\<ディストロ>` と
+`\\wsl$\<ディストロ>` の実在を順に調べ、使える方を選びます
+(見つかった結果はセッション中キャッシュします)。パース側
+(`\\wsl$\...` を開くなど) は元々両方の形を受け付けます。
+
+自動検出を無効にして固定したい場合だけ、`~/.xyzzy` に以下を書いてください。
 
 ```lisp
 (setq *wsl-unc-prefix* "\\\\wsl$")

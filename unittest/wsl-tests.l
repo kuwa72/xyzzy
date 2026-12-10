@@ -4,6 +4,11 @@
 ;;;
 
 (require "wsl")
+;; テスト本文が読まれる前にロードしておく。本文中のシンボルは読み込み時に
+;; インターンされるので、後からロードすると user:: の別シンボルに
+;; なって export 衝突・undefined-function になる。
+(require "shell")
+(require "modeline")
 
 (use-package "editor")
 
@@ -367,6 +372,9 @@ xyzzy の起動ディレクトリを開くだけで WSL フォルダを選べな
   (save-excursion
     (set-buffer (get-buffer-create " *wsl-ff-outside*"))
     (let ((*wsl-project-list* nil)
+	  ;; UNC プレフィックスは自動検出になったので、環境に左右されない
+	  ;; よう明示する (\\\\wsl$ しか無い環境でも同じ期待値で測れる)
+	  (*wsl-unc-prefix* "\\\\wsl.localhost")
 	  ;; project-remember-project が触る *project-list* も退避して
 	  ;; テスト側の副作用を残さない
 	  (*project-list* nil)
@@ -533,4 +541,105 @@ setq-default で既定値を書き換えていた事故 (全バッファ汚染) 
         (wsl-resolve-directory-path "\\\\wsl.localhost\\Ubuntu\\home\\user" "Ubuntu")
         (wsl-resolve-directory-path "//wsl.localhost/Ubuntu/home/user/dir/" "Ubuntu"))
   => ("/home" "/home/work" "/home/user/test" "/home/user" "/home/user/dir/"))
+
+;;; ------------------------------------------------------------------
+;;; 8. UNC プレフィックス自動検出 (\\\\wsl.localhost / \\\\wsl$)
+;;;
+;;; \\\\wsl.localhost は Windows 11 だけにある。Windows 10 では \\\\wsl$ しか
+;;; ないので、構築側も両方を試して使える方を選ぶ (パース側は両方受け付ける
+;;; のが元々)。*wsl-unc-prefix* は明示指定として残し、nil なら自動検出。
+
+(defun wslt-mock-unc-probe (existing-prefixes thunk)
+  "wsl-unc-share-exists-p を、EXISTING-PREFIXES にあるプレフィックスだけ
+実在するように差し替えて THUNK を呼ぶ。"
+  (let ((orig (and (fboundp 'wsl-unc-share-exists-p)
+		   (symbol-function 'wsl-unc-share-exists-p))))
+    (unwind-protect
+	(progn
+	  (setf (symbol-function 'wsl-unc-share-exists-p)
+		(lambda (prefix &optional distro)
+		  (and (member prefix existing-prefixes :test #'string-equal) t)))
+	  (funcall thunk))
+      (if orig
+	  (setf (symbol-function 'wsl-unc-share-exists-p) orig)
+	(fmakunbound 'wsl-unc-share-exists-p)))))
+
+(deftest wsl-unc-prefix-explicit-override ()
+  "*wsl-unc-prefix* を明示設定していれば検出せずそれを返す"
+  (let ((*wsl-unc-prefix* "\\\\wsl$"))
+    (wsl-unc-prefix "Ubuntu"))
+  => "\\\\wsl$")
+
+(deftest wsl-unc-prefix-auto-detect-win11 ()
+  "自動検出: \\\\wsl.localhost が使えるならそちらを返す (Windows 11)"
+  (let ((*wsl-unc-prefix* nil)
+	(ed::*wsl-unc-prefix-detected* nil))
+    (wslt-mock-unc-probe
+     '("\\\\wsl.localhost" "\\\\wsl$")
+     (lambda () (wsl-unc-prefix "Ubuntu"))))
+  => "\\\\wsl.localhost")
+
+(deftest wsl-unc-prefix-auto-detect-win10 ()
+  "自動検出: \\\\wsl.localhost が無く \\\\wsl$ だけあれば \\\\wsl$ を返す (Windows 10)
+これまでは *wsl-unc-prefix* を手で設定しないと Windows 10 では
+構築される UNC パスが全て存在しない \\\\wsl.localhost になっていた"
+  (let ((*wsl-unc-prefix* nil)
+	(ed::*wsl-unc-prefix-detected* nil))
+    (wslt-mock-unc-probe
+     '("\\\\wsl$")
+     (lambda () (wsl-unc-prefix "Ubuntu"))))
+  => "\\\\wsl$")
+
+(deftest wsl-unc-prefix-auto-detect-fallback ()
+  "自動検出: どちらも無ければ Windows 11 側の既定 \\\\wsl.localhost に倒す"
+  (let ((*wsl-unc-prefix* nil)
+	(ed::*wsl-unc-prefix-detected* nil))
+    (wslt-mock-unc-probe
+     '()
+     (lambda () (wsl-unc-prefix "Ubuntu"))))
+  => "\\\\wsl.localhost")
+
+(deftest wsl-unc-prefix-caches-positive-detection ()
+  "一度見つけたプレフィックスはキャッシュし、プローブを繰り返さない"
+  (let ((*wsl-unc-prefix* nil)
+	(ed::*wsl-unc-prefix-detected* nil)
+	(calls 0))
+    (wslt-mock-unc-probe
+     '("\\\\wsl.localhost")
+     (lambda ()
+       ;; 呼び出し回数を数えるためさらに薄く包む
+       (let ((inner (symbol-function 'wsl-unc-share-exists-p)))
+	 (setf (symbol-function 'wsl-unc-share-exists-p)
+	       (lambda (prefix &optional distro)
+		 (incf calls)
+		 (funcall inner prefix distro)))
+	 (unwind-protect
+	     (list (wsl-unc-prefix "Ubuntu")
+		   (wsl-unc-prefix "Ubuntu")
+		   calls)
+	   (setf (symbol-function 'wsl-unc-share-exists-p) inner))))))
+  => ("\\\\wsl.localhost" "\\\\wsl.localhost" 1))
+
+(deftest wsl-path-to-windows-auto-prefix ()
+  "wsl-path-to-windows は *wsl-unc-prefix* が nil なら検出結果で構築する
+Win10 では \\\\wsl$\\Ubuntu\\... が生成される"
+  (let ((*wsl-unc-prefix* nil)
+	(ed::*wsl-unc-prefix-detected* nil))
+    (wslt-mock-unc-probe
+     '("\\\\wsl$")
+     (lambda () (wsl-path-to-windows "/home/user" "Ubuntu"))))
+  => "\\\\wsl$\\Ubuntu\\home\\user")
+
+(deftest wsl-path-to-windows-explicit-prefix-still-wins ()
+  "unc-prefix 引数や *wsl-unc-prefix* の明示指定は自動検出に優先する"
+  (let ((*wsl-unc-prefix* nil)
+	(ed::*wsl-unc-prefix-detected* nil))
+    (wslt-mock-unc-probe
+     '("\\\\wsl$")
+     (lambda ()
+       (list (wsl-path-to-windows "/home/user" "Ubuntu" "\\\\wsl.localhost")
+	     (let ((*wsl-unc-prefix* "\\\\wsl.localhost"))
+	       (wsl-path-to-windows "/home/user" "Ubuntu"))))))
+  => ("\\\\wsl.localhost\\Ubuntu\\home\\user"
+      "\\\\wsl.localhost\\Ubuntu\\home\\user"))
 

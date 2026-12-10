@@ -14,6 +14,7 @@
 	  *wsl-project-list*
 	  wsl-mode wsl
 	  wsl-path-to-windows windows-path-to-wsl
+	  wsl-unc-prefix wsl-unc-share-exists-p
 	  wsl-parse-distributions wsl-list-distributions wsl-read-distribution
 	  wsl-osc-52-sequence wsl-copy-string wsl-paste-string
 	  wsl-copy-region wsl-paste
@@ -33,8 +34,44 @@
 (defvar *wsl-distribution* nil
   "既定の WSL ディストリビューション名 (nil の場合はデフォルトディストリビューション)")
 
-(defvar *wsl-unc-prefix* "\\\\wsl.localhost"
-  "WSL ルートへのアクセスに使う UNC プレフィックス (Windows 11: \\\\wsl.localhost, Windows 10: \\\\wsl$)")
+(defvar *wsl-unc-prefix* nil
+  "WSL ルートへのアクセスに使う UNC プレフィックス (Windows 11: \\\\wsl.localhost, Windows 10: \\\\wsl$)。
+nil (既定) なら `wsl-unc-prefix' が実在する方を自動検出する。自動検出を
+無効にして固定したいときだけ設定する。")
+
+(defvar *wsl-unc-prefix-detected* nil
+  "自動検出で実在が確認できた UNC プレフィックスのキャッシュ。
+見つからなかった場合はキャッシュしない (WSL を後から入れ直したり
+起動したりしたときに追い付けるように)。")
+
+(defun wsl-unc-share-exists-p (prefix &optional distro)
+  "UNC プレフィックス PREFIX (\\\\wsl.localhost や \\\\wsl$) が使えるかを調べる。
+DISTRO があればその共有 (\\\\wsl.localhost\\<distro>) を、なければ
+ルートを見る。ネットワークプロバイダ経由なので失敗時に遅いことがあり、
+見つかった結果は `wsl-unc-prefix' がキャッシュする。"
+  (let* ((p (map-backslash-to-slash prefix))
+	 (path (if (and distro (plusp (length distro)))
+		   (format nil "~A/~A" p distro)
+		 p)))
+    (and (ignore-errors (file-directory-p path)) t)))
+
+(defun wsl-unc-prefix (&optional distro)
+  "WSL ルートへの UNC プレフィックスを返す。
+`*wsl-unc-prefix*' が非 nil ならそれ (ユーザの明示指定) を返す。
+nil なら \\\\wsl.localhost\\<distro>、\\\\wsl$\\<distro> の順に実在を調べ、
+見つかった方を `*wsl-unc-prefix-detected*' にキャッシュして返す。
+\\\\wsl.localhost は Windows 11 にしか無く、Windows 10 では \\\\wsl$ しか
+無いので、ここで両方を試すことでどちらの OS でも設定無しに動く。
+どちらも見つからなければ \\\\wsl.localhost (Windows 11 側の既定) に倒す。"
+  (or *wsl-unc-prefix*
+      *wsl-unc-prefix-detected*
+      (let ((found (or (and (wsl-unc-share-exists-p "\\\\wsl.localhost" distro)
+			    "\\\\wsl.localhost")
+		       (and (wsl-unc-share-exists-p "\\\\wsl$" distro)
+			    "\\\\wsl$"))))
+	(if found
+	    (setq *wsl-unc-prefix-detected* found)
+	  "\\\\wsl.localhost"))))
 
 (defvar *wsl-path-prefix* "/mnt/"
   "Windows ドライブがマウントされている Linux 側のプレフィックス")
@@ -79,7 +116,7 @@
 	       (format nil "~C:~A" drive rest))))
     ;; /home/... などの WSL ルートパス
     (let* ((d (or distro *wsl-distribution* "Ubuntu"))
-	   (prefix (or unc-prefix *wsl-unc-prefix* "\\\\wsl.localhost"))
+	   (prefix (or unc-prefix (wsl-unc-prefix d)))
 	   (sep (if (string-match "^//" prefix) "/" "\\"))
 	   (clean-prefix (substitute-string (substitute-string prefix "[/\\\\]+$" "") "^[/\\\\]+" ""))
 	   (lead-sep (if (string-match "^//" prefix) "//" "\\\\"))
