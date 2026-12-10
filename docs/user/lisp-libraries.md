@@ -231,7 +231,7 @@ xyzzy の Lisp ライブラリは、用途や読み込みタイミングに応�
   - `toggle-autopair` (`Leader t p`): オン/オフ。対の一覧は `*autopair-pairs*`。
   - キーマップではなく `lisp/cmds.l` の `*self-insert-hook*` / `*delete-backward-hook*` に掛けているので、`(` や `{` をローカルキーマップで奪っているモード (c-mode, lisp-mode, json-mode 等の electric コマンド) でも同じように効く。
 - **モード行の組み立て (`lisp/modeline.l`)**:
-  - モード行にプロジェクトルートのディレクトリ名と Git のブランチ名を出す (doom-modeline の軽い版)。`toggle-rich-modeline` (`Leader t m`) で素のモード行に戻る。並べる項目は `*modeline-segments*`、区切りは `*modeline-separator*`。
+  - モード行にプロジェクトルートのディレクトリ名と Git のブランチ名を出す (doom-modeline の軽い版)。WSL コンテキストのバッファには `[WSL:<ディストロ>]` も出る (`:wsl` セグメント)。`toggle-rich-modeline` (`Leader t m`) で素のモード行に戻る。並べる項目は `*modeline-segments*`、区切りは `*modeline-separator*`。
   - `mode-line-format` は C++ 側が `%` 指定子を展開する**ただの文字列**なので、Lisp で組み立てた文字列を buffer-local に差し込む形にしている。その代わり**色分けも右寄せもできない** (モード行は 1 色で描かれ、展開後の幅は Lisp から分からない)。
   - ブランチ名は `git` を起動せず `.git/HEAD` を直接読む。上に遡って `.git` を探す部分だけキャッシュする (`modeline-clear-cache` で忘れる)。`.git` がファイルの場合 (worktree / submodule) は `gitdir:` を辿る。
   - Lisp が作った文字列は `modeline-quote` で `%` を潰してから渡す。潰さないと C++ 側が書式指定子として食う。

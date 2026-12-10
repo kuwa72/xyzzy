@@ -643,3 +643,36 @@ Win10 では \\\\wsl$\\Ubuntu\\... が生成される"
   => ("\\\\wsl.localhost\\Ubuntu\\home\\user"
       "\\\\wsl.localhost\\Ubuntu\\home\\user"))
 
+;;; ------------------------------------------------------------------
+;;; 9. モード行の WSL 表示 (modeline セグメント)
+
+(deftest wsl-modeline-segment-shows-distro ()
+  "WSL コンテキストのバッファではモード行セグメントが [WSL:<distro>] を返す"
+  (let ((buf (get-buffer-create " *wsl-ml-seg*")))
+    (unwind-protect
+	(save-excursion
+	  (set-buffer buf)
+	  (setq *wsl-project-distro* "Ubuntu")
+	  (ed::modeline-segment-wsl buf))
+      (ignore-errors (kill-buffer buf))))
+  => "[WSL:Ubuntu]")
+
+(deftest wsl-modeline-segment-nil-on-windows ()
+  "Windows コンテキストのバッファでは nil (モード行に何も出ない)"
+  (let ((*wsl-project-list* nil)
+	(*wsl-distribution* nil)
+	(buf (get-buffer-create " *wsl-ml-plain*")))
+    (unwind-protect
+	(save-excursion
+	  (set-buffer buf)
+	  (setq *wsl-project-distro* nil)
+	  (ed::modeline-segment-wsl buf))
+      (ignore-errors (kill-buffer buf))))
+  => nil)
+
+(deftest wsl-modeline-segment-registered ()
+  ":wsl セグメントが *modeline-segment-alist* と既定の *modeline-segments* に登録されている"
+  (list (and (assoc :wsl ed::*modeline-segment-alist*) t)
+	(and (member :wsl ed::*modeline-segments*) t))
+  => (t t))
+

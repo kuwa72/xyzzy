@@ -63,7 +63,7 @@
   "モード行の区切り。")
 
 (defvar *modeline-segments*
-  '(:state :buffer :project :branch :mode :position :encoding)
+  '(:state :buffer :project :branch :wsl :mode :position :encoding)
   "モード行に並べる項目。*modeline-segment-alist* のキーを並べる。
 文字列を混ぜるとそのまま出る。関数を混ぜるとバッファを引数に呼ばれる。")
 
@@ -254,12 +254,27 @@
       (modeline-quote
        (modeline-elide (concat *modeline-branch-prefix* branch))))))
 
+(defun modeline-segment-wsl (buffer)
+  "バッファが WSL コンテキストなら \"[WSL:<distro>]\"、そうでなければ nil。
+build/git と同じ推論 (`build-wsl-p') を使い、バッファの属している
+環境がモード行から読み取れるようにする (VSCode の WSL 表示と同じ発想)。
+`*wsl-distribution*' へのフォールバックはここには来ない:
+`build-wsl-p' はバッファが実際に WSL プロジェクトのときだけ
+ディストロを返すので、Windows のバッファには何も出ない。"
+  (when (fboundp 'build-wsl-p)
+    (let ((distro (ignore-errors
+		    (build-wsl-p (modeline-buffer-directory buffer)))))
+      (when distro
+	(modeline-quote
+	 (modeline-elide (format nil "[WSL:~A]" distro)))))))
+
 (defvar *modeline-segment-alist*
   '((:state . modeline-segment-state)
     (:buffer . modeline-segment-buffer)
     (:file . modeline-segment-file)
     (:project . modeline-segment-project)
     (:branch . modeline-segment-branch)
+    (:wsl . modeline-segment-wsl)
     (:mode . modeline-segment-mode)
     (:major-mode . modeline-segment-major-mode)
     (:position . modeline-segment-position)
