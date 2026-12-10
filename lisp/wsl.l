@@ -11,7 +11,7 @@
 
 (export '(*wsl-distribution* *wsl-unc-prefix* *wsl-path-prefix* *wsl-command*
 	  *wsl-mode-map* *wsl-mode-hook* *wsl-project-distro* *wsl-compile-buffer-name*
-	  *wsl-project-list*
+	  *wsl-project-list* *wsl-implicit-shell*
 	  wsl-mode wsl
 	  wsl-path-to-windows windows-path-to-wsl
 	  wsl-unc-prefix wsl-unc-share-exists-p
@@ -25,6 +25,7 @@
 	  wsl-directory-to-unc
 	  wsl-find-file wsl-build-command-line wsl-git-command-line
 	  wsl-git-command-for build-wsl-p
+	  wsl-implicit-shell-command-line
 	  wsl-translate-log-paths wsl-compile build
 	  wsl-call-process
 	  wsl-utf16le-string-p wsl-decode-utf16le-string
@@ -78,6 +79,12 @@ nil なら \\\\wsl.localhost\\<distro>、\\\\wsl$\\<distro> の順に実在を�
 
 (defvar *wsl-command* "wsl.exe"
   "WSL 実行可能ファイル名")
+
+(defvar *wsl-implicit-shell* t
+  "非 nil なら、WSL プロジェクトのコンテキストで呼んだ `shell' は
+Windows 側 (*eshell*) ではなく WSL 側のシェルを暗黙に開く。
+VSCode が WSL フォルダを開いたときターミナルを自動で WSL にするのと
+同じ動作。nil なら従来どおり常にカレント側のシェルを開く。")
 
 (defvar *wsl-mode-hook* nil
   "wsl-mode 起動時のフック")
@@ -632,6 +639,27 @@ Windows 側なら nil。`build' が Windows/WSL の実行側を
   (let ((target (or dir (default-directory))))
     (when (wsl-project-p target)
       (wsl-current-distro target))))
+
+(defun wsl-implicit-shell-command-line (&optional dir)
+  "DIR (省略時は `default-directory') が WSL プロジェクトなら、WSL 側の
+シェルを開く wsl.exe コマンドライン文字列を返す。Windows 側のときや
+`*wsl-implicit-shell*' が nil のときは nil。
+`shell' のようにターミナルを起動するコマンドが起動する側を決めるのに
+使う。推論は build/git と同じく `wsl-project-p' /
+`wsl-current-distro' で、コマンドごとに散らさずここに置く。"
+  (when *wsl-implicit-shell*
+    (let ((target (or dir (default-directory))))
+      (when (wsl-project-p target)
+	(let ((distro (wsl-current-distro target))
+	      (wsl-dir (windows-path-to-wsl target)))
+	  (format nil "~A~A~A"
+		  *wsl-command*
+		  (if (and distro (plusp (length distro)))
+		      (format nil " -d ~A" distro)
+		    "")
+		  (if (and wsl-dir (plusp (length wsl-dir)))
+		      (format nil " --cd ~A" wsl-dir)
+		    "")))))))
 
 (defun wsl-git-command-for (git-args &optional dir)
   "DIR (省略時は `default-directory') が WSL プロジェクトなら、

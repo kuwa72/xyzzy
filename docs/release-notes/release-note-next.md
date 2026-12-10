@@ -28,3 +28,10 @@ xyzzy リリースノート
     (Windows のバッファには何も出ない)。編集中のバッファがどちら側の
     環境か見えないままビルドやシェルを打つとコマンドが意味を持つ側を
     間違えるので、所属をモード行で確認できるようにした。
+  * `M-x shell` が WSL プロジェクトのコンテキストでは暗黙に WSL 側のシェルを
+    開くようにした。これまでは Windows 側の `*eshell*` が開き、WSL 側を
+    使いたいときは `M-x wsl` を使い分ける必要があった。VSCode が WSL フォルダで
+    ターミナルを自動的に WSL にするのと同じで、build/git/agent がすでに
+    行っている推論 (`wsl-project-p` / `wsl-current-distro`) と同じ層
+    (`wsl-implicit-shell-command-line`) でディスパッチする。
+    従来の動作が欲しい場合は `*wsl-implicit-shell*` を `nil` にする。

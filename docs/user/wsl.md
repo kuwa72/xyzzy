@@ -29,6 +29,10 @@ WSL 統合の基本は「パスが判断する」です。
     作業バッファとして開く (補完付き ミニバッファ)
   * `M-x wsl` で WSL のシェルをターミナルバッファとして開く
     (Windows OS 標準の ConPTY を使うターミナルエミュレータ バッファ)
+  * `M-x shell` は WSL プロジェクトのコンテキストでは暗黙に WSL 側の
+    シェルを開きます (VSCode が WSL フォルダでターミナルを自動で WSL に
+    するのと同じ動作)。従来どおり常に Windows 側のシェルを開きたいときは
+    `*wsl-implicit-shell*` を `nil` に設定してください
   * WSL コンテキストのバッファはモード行に `[WSL:<ディストロ>]` を表示します
     (リッチモード行の `:wsl` セグメント。Windows のバッファには何も出ません)
   * `M-x build` でビルドコマンドを実行する。WSL プロジェクトなら
@@ -92,6 +96,7 @@ WSL 統合の基本は「パスが判断する」です。
 |---|---|---|
 | `*wsl-distribution*` | `nil` | 既定のディストロ名。パス・レジストリから拾えないときに使われます。 |
 | `*wsl-unc-prefix*` | `nil` | WSL ルートへの UNC プレフィックス。`nil` (既定) なら `\\wsl.localhost` (Windows 11) と `\\wsl$` (Windows 10) を自動検出します。固定したいときだけ設定します。 |
+| `*wsl-implicit-shell*` | `t` | 非 nil なら WSL プロジェクトで `M-x shell` が暗黙に WSL 側のシェルを開きます。`nil` で従来の動作 (常に Windows 側)。 |
 | `*wsl-path-prefix*` | `"/mnt/"` | Windows ドライブがマウントされる Linux 側プレフィックス (例: `/mnt/c`)。 |
 | `*wsl-command*` | `"wsl.exe"` | WSL を起動する実行ファイル。 |
 | `*wsl-project-distro*` | `nil` | カレントバッファのディストロ (バッファローカル、`wsl-open-directory` が設定)。 |

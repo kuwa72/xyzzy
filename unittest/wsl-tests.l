@@ -676,3 +676,46 @@ Win10 では \\\\wsl$\\Ubuntu\\... が生成される"
 	(and (member :wsl ed::*modeline-segments*) t))
   => (t t))
 
+;;; ------------------------------------------------------------------
+;;; 10. 暗黙の WSL シェルディスパッチ
+
+(deftest wsl-implicit-shell-command-line-wsl ()
+  "WSL プロジェクトでは WSL 側シェルを開く wsl.exe コマンドラインを返す"
+  (let ((*wsl-project-distro* nil))
+    (list (wsl-implicit-shell-command-line "//wsl.localhost/Ubuntu/home/user/proj")
+	  (wsl-implicit-shell-command-line "//wsl$/Debian/home/user")))
+  => ("wsl.exe -d Ubuntu --cd /home/user/proj"
+      "wsl.exe -d Debian --cd /home/user"))
+
+(deftest wsl-implicit-shell-command-line-windows ()
+  "Windows 側のディレクトリでは nil (従来どおり *eshell* が使われる)"
+  (let ((*wsl-project-distro* nil))
+    (wsl-implicit-shell-command-line "C:/Users/user/proj"))
+  => nil)
+
+(deftest wsl-implicit-shell-command-line-opt-out ()
+  "*wsl-implicit-shell* を nil にすると WSL プロジェクトでも nil (従来の明示動作)"
+  (let ((*wsl-implicit-shell* nil)
+	(*wsl-project-distro* nil))
+    (wsl-implicit-shell-command-line "//wsl.localhost/Ubuntu/home/user/proj"))
+  => nil)
+
+(deftest shell-command-for-context-test ()
+  "shell-command-for-context は WSL コンテキストでは wsl.exe 行を、
+Windows コンテキストでは *eshell* を返す。shell が起動コマンドを
+決める唯一の箇所で、build/git と同じ推論 (wsl-project-p) を使う"
+  (let ((*wsl-project-list* nil)
+	(*wsl-distribution* nil)
+	(buf (get-buffer-create " *wsl-shell-ctx*")))
+    (unwind-protect
+	(save-excursion
+	  (set-buffer buf)
+	  (setq *wsl-project-distro* nil)
+	  (let ((win (shell-command-for-context)))
+	    (setq *wsl-project-distro* "Ubuntu")
+	    (list (string= win *eshell*)
+		  (and (string-matchp "^wsl\\.exe -d Ubuntu"
+				      (shell-command-for-context)) t))))
+      (ignore-errors (kill-buffer buf))))
+  => (t t))
+
