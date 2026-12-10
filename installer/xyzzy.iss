@@ -48,6 +48,7 @@ Name: "shellcontext"; Description: "Add ""Open with xyzzy"" to context menu"; Gr
 Source: "{#SourceDir}\xyzzy.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\xyzzycli.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\xyzzyenv.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\xyzzy-wsl"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\Browser.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\TreeView.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\etc\*"; DestDir: "{app}\etc"; Flags: ignoreversion recursesubdirs
