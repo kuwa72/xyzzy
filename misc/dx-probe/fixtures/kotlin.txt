@@ -1,0 +1,2 @@
+@FILE@:2:16: error: type mismatch: inferred type is String but Int was expected
+@FILE@:2:20: warning: variable 'x' is never used

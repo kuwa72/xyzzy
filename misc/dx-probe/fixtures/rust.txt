@@ -1,0 +1,7 @@
+error[E0425]: cannot find function `undefined_function` in this scope
+ --> @FILE@:4:5
+  |
+4 |     undefined_function();
+  |     ^^^^^^^^^^^^^^^^^^ not found in this scope
+
+error: could not compile `demo` due to previous error
