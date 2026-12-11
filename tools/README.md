@@ -18,6 +18,7 @@ WSL 関係のスクリプトは 3 つあり、**対象者が違います**:
 
 | スクリプト | 役割 |
 |---|---|
+| `dx-probe-run.sh` | 言語 DX プローブ (`misc/dx-probe.l`) を実機 Windows で windows/wsl 2 コンテキストに実行し、`misc/dx-probe/evidence/` に証跡を残す。再現方法は [docs/dev/dx-probe.md](../docs/dev/dx-probe.md) |
 | `x` | 開発の入口。Docker コンテナ内で configure / build / bytecompile / package / test / wine / smoke / pty を実行する |
 | `run-tests.sh` | Lisp テストスイートを回す (コンテナ内、`tools/x test` から呼ばれる) |
 | `bytecompile.sh` | `lisp/` をバイトコンパイルする (コンテナ内) |

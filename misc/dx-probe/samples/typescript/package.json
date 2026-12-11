@@ -1,0 +1,4 @@
+{
+  "scripts": { "build": "tsc" },
+  "devDependencies": { "typescript": "^5.0.0" }
+}

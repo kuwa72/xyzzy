@@ -15,6 +15,21 @@ xyzzy リリースノート
 変更
 ----
 
+### 開発者向け
+
+  * 言語開発体験の実測プローブ `misc/dx-probe.l` と実機ランナー
+    `tools/dx-probe-run.sh` を追加した。10 言語 (java, kotlin, scheme,
+    lisp, clojure, rust, typescript, php, ruby, python) のサンプル
+    プロジェクトに対して、モード登録・色付け・ビルドコマンド解決・
+    エラージャンプ・LSP 登録・ツールチェーン有無を 1 チェック 1 行の
+    構造化出力で採取し、Windows 実機のドライブパスと WSL (UNC) の
+    2 コンテキストで実行できる。動いているエディタの実測でなければ
+    分からない差 — たとえば clojure のエラー形式がドライブレター付き
+    パスでパースできないことや、`etc/TypeScript` に `function` 等の
+    基底キーワードが無いこと — は、このプローブが初めて機械的に
+    示せた。再現方法は `docs/dev/dx-probe.md`。
+    Wine/CI で動く部分は `unittest/dx-probe-tests.l` に固定した。
+
 ### WSL
 
   * Windows 版パッケージに `xyzzy-wsl` を同梱し、WSL 側で

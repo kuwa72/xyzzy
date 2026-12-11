@@ -1,0 +1,4 @@
+@FILE@:5: error: ';' expected
+        System.out.println("hello")
+                                    ^
+1 error
