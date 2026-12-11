@@ -1,4 +1,5 @@
-#!/bin/sh
+#!/bin/bash
+# xyzzy-wsl-installer
 #
 # xyzzy - Launch Windows xyzzy from WSL (Windows Subsystem for Linux)
 #
@@ -6,9 +7,76 @@
 #   xyzzy                     Launch xyzzy
 #   xyzzy .                   Open current directory in xyzzy
 #   xyzzy <file> [<file2>...] Open file(s) in xyzzy
+#   xyzzy-wsl --install       Install this launcher as xyzzy in a user bin directory
 #
 
 set -e
+
+case $0 in
+  */*) source_path=$0 ;;
+  *) source_path=$(command -v -- "$0") ;;
+esac
+source_path=$(CDPATH= cd -- "$(dirname -- "$source_path")" && pwd)/$(basename -- "$source_path")
+script_dir=$(dirname -- "$source_path")
+
+path_has_dir() {
+  case ":$PATH:" in
+    *":$1:"*) return 0 ;;
+  esac
+  return 1
+}
+
+install_self() {
+  if [ $# -ne 0 ]; then
+    echo "Error: --install does not take other arguments." >&2
+    exit 2
+  fi
+  if [ -z "${HOME:-}" ]; then
+    echo "Error: HOME is not set." >&2
+    exit 1
+  fi
+
+  install_dir=
+  for candidate in "$HOME/.local/bin" "$HOME/bin"; do
+    if path_has_dir "$candidate"; then
+      install_dir=$candidate
+      break
+    fi
+  done
+  if [ -z "$install_dir" ]; then
+    install_dir=$HOME/.local/bin
+  fi
+
+  mkdir -p "$install_dir"
+  target=$install_dir/xyzzy
+
+  xyzzy_bin=$(find_xyzzy || true)
+  if [ -z "$xyzzy_bin" ]; then
+    echo "Error: xyzzy.exe or xyzzycli.exe not found." >&2
+    echo "Please set XYZZYHOME or XYZZY_EXE to the xyzzy installation path." >&2
+    exit 1
+  fi
+
+  if { [ -e "$target" ] || [ -L "$target" ]; } && ! grep -q 'xyzzy-wsl-installer' "$target" 2>/dev/null; then
+    echo "Error: refusing to overwrite existing $target." >&2
+    exit 1
+  fi
+
+  tmp_target=$target.tmp.$$
+  {
+    printf '#!/bin/bash\n'
+    printf '# xyzzy-wsl-installer\n'
+    printf 'if [ -z "${XYZZY_EXE:-}" ]; then XYZZY_EXE=%q; export XYZZY_EXE; fi\n' "$xyzzy_bin"
+    printf 'exec /bin/bash %q "$@"\n' "$source_path"
+  } >"$tmp_target"
+  chmod 755 "$tmp_target"
+  mv -f "$tmp_target" "$target"
+
+  echo "Installed $target"
+  if ! path_has_dir "$install_dir"; then
+    echo "Note: $install_dir is not in PATH. Add it to PATH or restart your shell if your distribution adds it automatically." >&2
+  fi
+}
 
 find_xyzzy() {
   if [ -n "$XYZZY_EXE" ] && [ -x "$XYZZY_EXE" ]; then
@@ -24,6 +92,13 @@ find_xyzzy() {
       fi
     done
   fi
+
+  for candidate in "$script_dir/xyzzycli.exe" "$script_dir/xyzzy.exe"; do
+    if [ -f "$candidate" ]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
 
   for cmd in xyzzycli.exe xyzzy.exe; do
     if command -v "$cmd" >/dev/null 2>&1; then
@@ -48,6 +123,12 @@ find_xyzzy() {
 
   return 1
 }
+
+if [ "${1:-}" = "--install" ]; then
+  shift
+  install_self "$@"
+  exit 0
+fi
 
 XYZZY_BIN=$(find_xyzzy || true)
 
