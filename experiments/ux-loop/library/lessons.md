@@ -20,3 +20,12 @@ Format per entry:
   fixture) rebuild-error-list returns empty and C-x ` reports
   "これ以上エラーはありません". With 3 hits (T03) it jumps but skips the
   first hit. Config cannot fix this; it needs a product patch.
+- resolution: the product patch landed in the same commit series (issue #410,
+  released in 0.10.0): goto-error now moves only *shown* entries to
+  *rerror-list* (*error-shown-p*), the wrap path of first-error builds the
+  list when empty, and build-error-list scans from point-min. Verified
+  against topic/fix-next-error-single: unittest/errors-tests.l is 16/16 on
+  the fixed lisp/errors.l and 1/16 with the pre-#410 errors.l loaded, and
+  the pty-driven T02/T03 tasks pass 3/3 checks each (C-x ` lands on the
+  error line with a single error present). Treat this lesson as historical:
+  do not propose a product patch for it again.
