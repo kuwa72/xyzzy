@@ -1458,6 +1458,7 @@ set_tests_properties(xyzzy-unit-tests PROPERTIES
 
 # Install (Win32)
 install(TARGETS xyzzy xyzzycli xyzzyenv browser treeview RUNTIME DESTINATION ${XYZZY_BIN_DIR})
+install(PROGRAMS ${CMAKE_SOURCE_DIR}/tools/xyzzy-wsl DESTINATION ${XYZZY_BIN_DIR})
 install(TARGETS tail-f RUNTIME DESTINATION ${XYZZY_ETC_DIR})
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/lisp/ DESTINATION ${XYZZY_LISP_DIR} FILES_MATCHING PATTERN "*.l" PATTERN "*.lc")
 # The .lc are not interchangeable between targets (the reader fixes pointer

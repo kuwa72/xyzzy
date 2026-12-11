@@ -15,6 +15,17 @@ xyzzy リリースノート
 変更
 ----
 
+### WSL
+
+  * Windows 版パッケージに `xyzzy-wsl` を同梱し、WSL 側で
+    `xyzzy-wsl --install` を一度実行すれば `xyzzy` コマンドが
+    ユーザー用の bin ディレクトリに入るようにした。VSCode の `code .` と
+    同じく WSL のシェルが入口なので、ソースツリーからの手動コピーなしで
+    `xyzzy .` へ到達できる必要があった。生成した `xyzzy` は見つけた
+    `xyzzycli.exe` の場所を記録するので、ユーザー単位のインストール先や
+    ZIP の展開先でも動く。あわせて、配列を使うスクリプトが
+    `/bin/sh` (dash) では起動できない問題を避けるため、実行シェルを
+    bash と明示した。
   * WSL の UNC プレフィックスを自動検出するようにした。`\\wsl.localhost` は
     Windows 11 にしかなく、Windows 10 では `*wsl-unc-prefix*` に `\\wsl$` を
     手で設定しないと構築される UNC パスがすべて存在しないパスになっていた。

@@ -1,7 +1,8 @@
 tools/ について
 ================
 
-このディレクトリはリリースの ZIP / インストーラには入りません。
+このディレクトリはリリースの ZIP / インストーラには入りません
+(例外: `xyzzy-wsl` だけは Windows 版パッケージのルートに入ります)。
 開発者と、WSL 側から Windows 版 xyzzy を触る利用者のための道具です。
 
 WSL 関係のスクリプトは 3 つあり、**対象者が違います**:
@@ -34,6 +35,7 @@ WSL 関係のスクリプトは 3 つあり、**対象者が違います**:
 | `resolve-note-conflict.py` | リリースノートの競合解消を補助する |
 | `check-lisp-undefined.py` | `lisp/`・`unittest/`・`misc/` の未定義関数・変数参照を静的に検査する (`run-tests.sh` の末尾で実行) |
 | `test-check-lisp-undefined.py` | `check-lisp-undefined.py` の自己テスト |
+| `test-xyzzy-wsl.sh` | `xyzzy-wsl` の `--install` と引数変換を WSL 上で検査する |
 | `check-win32-separation.py` | core が Win32 に依存しない分離を静的に検査する |
 | `fake-lsp-server.py` | Python だけで動く最小 LSP サーバ。`unittest/lsp-e2e-tests.l` の相手役 |
 | `lisp-undefined-allowlist.txt` / `lisp-undefined-vars-allowlist.txt` | `check-lisp-undefined.py` の許容リスト (理由付き) |

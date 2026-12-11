@@ -55,7 +55,7 @@ WSL 統合の基本は「パスが判断する」です。
     ディレクトリを補完入力で選び (`wsl-open-directory` と同じ手順)、
     選んだフォルダをプロジェクトとして登録してからファイルを選びます
   * 逆方向 (WSL のシェルから Windows 側の xyzzy を開く) には
-    `tools/xyzzy-wsl` を使います。後述「WSL 側シェルから xyzzy を開く」
+    `xyzzy-wsl` を使います。後述「WSL 側シェルから xyzzy を開く」
     を参照
 
 できないこと (既知の限界)
@@ -67,7 +67,7 @@ WSL 統合の基本は「パスが判断する」です。
   WSL への自動ディスパッチは行われません (明示的にディストロを指定してください)。
 - ディストロ名がパスにもレジストリにもないときは、対話コマンドは
   選択を促します。`*wsl-distribution*` を設定すると既定値になります。
-- `tools/xyzzy-wsl` (後述) は WSL のシェルから Windows の xyzzy を起動する
+- `xyzzy-wsl` (後述) は WSL のシェルから Windows の xyzzy を起動する
   だけのスクリプトで、エディタ内から WSL に接込むわけではありません。
 
 始め方
@@ -136,19 +136,43 @@ WSL 側シェルから xyzzy を開く
 これまでの説明は「Windows 上の xyzzy → WSL 内のファイルやツール」という
 方向です。逆向き、つまり **WSL のシェルの中から `xyzzy .` と打って
 Windows 側 GUI の xyzzy をそのディレクトリ付きで開く**ための入口が
-`tools/xyzzy-wsl` です。
+`xyzzy-wsl` です。
+
+Windows 版のパッケージには `xyzzy-wsl` が xyzzy.exe と同じフォルダに
+入っています。WSL のシェルから一度だけ `--install` を実行すると、
+`xyzzy` というコマンドとしてユーザー用の bin ディレクトリに入ります。
 
 ```
-$ tools/xyzzy-wsl .          # カレントディレクトリを xyzzy で開く
-$ tools/xyzzy-wsl README.md  # ファイルを xyzzy で開く
+$ winapp=$(cmd.exe /c 'echo %LOCALAPPDATA%' | tr -d '\r')
+$ bash "$(wslpath -u "$winapp")/Programs/xyzzy/xyzzy-wsl" --install
+Installed /home/user/.local/bin/xyzzy
 ```
 
-`xyzzy` という名前で PATH の通った場所 (`~/bin/` など) に置くか、
-シェルの alias / 関数から呼んでください。
+上の `winapp` 経由のパスは、インストーラがユーザーの
+`%LOCALAPPDATA%\Programs\xyzzy` に入れた場合のものです。インストール先を
+変えた場合は、そのフォルダにある `xyzzy-wsl` を `bash` で実行してください。
 
-探す順序は `XYZZY_EXE` → `XYZZYHOME/xyzzycli.exe` / `xyzzy.exe` →
+インストール先は、PATH に入っている `~/.local/bin` を優先し、なければ
+PATH に入っている `~/bin` を使います。どちらも PATH に無いときは
+`~/.local/bin` に入り、警告が出るので PATH を追加するかシェルを開き直してください
+(ディストリビューションによっては `.local/bin` が次回ログインから
+自動で PATH に入ります)。ZIP 版では `xyzzy.exe` と一緒に展開された
+`xyzzy-wsl` を同じように実行してください。`--install` は見つけた
+`xyzzycli.exe` の場所を生成した `xyzzy` に記録するので、インストーラの
+既定位置以外に展開した ZIP 版でもそのまま使えます。xyzzy を移動した場合は
+再度 `--install` するか、後述の `XYZZY_EXE` を設定してください。
+
+```
+$ xyzzy .          # カレントディレクトリを xyzzy で開く
+$ xyzzy README.md  # ファイルを xyzzy で開く
+```
+
+`xyzzy-wsl` が実行ファイルを探す順序は `XYZZY_EXE` →
+`XYZZYHOME/xyzzycli.exe` / `xyzzy.exe` → `xyzzy-wsl` と同じフォルダ →
 PATH 上の `xyzzycli.exe` / `xyzzy.exe` → `/mnt/c/xyzzy/` や
 `/mnt/c/Program Files/xyzzy/` といった既定のインストール先です。
+`--install` が作った `xyzzy` は、`XYZZY_EXE` 未設定のときだけ記録した
+パスを `XYZZY_EXE` に設定してから `xyzzy-wsl` を呼びます。
 実在するパスの引数は `wslpath -w` で Windows パスに変換して渡します
 (`xyzzy .` が WSL 側のカレントディレクトリを指すのはこの変換のため)。
 見つからないときは `XYZZY_EXE` に `xyzzycli.exe` へのフルパス
