@@ -11,9 +11,10 @@
 
 (export '(*wsl-distribution* *wsl-unc-prefix* *wsl-path-prefix* *wsl-command*
 	  *wsl-mode-map* *wsl-mode-hook* *wsl-project-distro* *wsl-compile-buffer-name*
-	  *wsl-project-list*
+	  *wsl-project-list* *wsl-implicit-shell*
 	  wsl-mode wsl
 	  wsl-path-to-windows windows-path-to-wsl
+	  wsl-unc-prefix wsl-unc-share-exists-p
 	  wsl-parse-distributions wsl-list-distributions wsl-read-distribution
 	  wsl-osc-52-sequence wsl-copy-string wsl-paste-string
 	  wsl-copy-region wsl-paste
@@ -24,6 +25,7 @@
 	  wsl-directory-to-unc
 	  wsl-find-file wsl-build-command-line wsl-git-command-line
 	  wsl-git-command-for build-wsl-p
+	  wsl-implicit-shell-command-line
 	  wsl-translate-log-paths wsl-compile build
 	  wsl-call-process
 	  wsl-utf16le-string-p wsl-decode-utf16le-string
@@ -33,14 +35,56 @@
 (defvar *wsl-distribution* nil
   "既定の WSL ディストリビューション名 (nil の場合はデフォルトディストリビューション)")
 
-(defvar *wsl-unc-prefix* "\\\\wsl.localhost"
-  "WSL ルートへのアクセスに使う UNC プレフィックス (Windows 11: \\\\wsl.localhost, Windows 10: \\\\wsl$)")
+(defvar *wsl-unc-prefix* nil
+  "WSL ルートへのアクセスに使う UNC プレフィックス (Windows 11: \\\\wsl.localhost, Windows 10: \\\\wsl$)。
+nil (既定) なら `wsl-unc-prefix' が実在する方を自動検出する。自動検出を
+無効にして固定したいときだけ設定する。")
+
+(defvar *wsl-unc-prefix-detected* nil
+  "自動検出で実在が確認できた UNC プレフィックスのキャッシュ。
+見つからなかった場合はキャッシュしない (WSL を後から入れ直したり
+起動したりしたときに追い付けるように)。")
+
+(defun wsl-unc-share-exists-p (prefix &optional distro)
+  "UNC プレフィックス PREFIX (\\\\wsl.localhost や \\\\wsl$) が使えるかを調べる。
+DISTRO があればその共有 (\\\\wsl.localhost\\<distro>) を、なければ
+ルートを見る。ネットワークプロバイダ経由なので失敗時に遅いことがあり、
+見つかった結果は `wsl-unc-prefix' がキャッシュする。"
+  (let* ((p (map-backslash-to-slash prefix))
+	 (path (if (and distro (plusp (length distro)))
+		   (format nil "~A/~A" p distro)
+		 p)))
+    (and (ignore-errors (file-directory-p path)) t)))
+
+(defun wsl-unc-prefix (&optional distro)
+  "WSL ルートへの UNC プレフィックスを返す。
+`*wsl-unc-prefix*' が非 nil ならそれ (ユーザの明示指定) を返す。
+nil なら \\\\wsl.localhost\\<distro>、\\\\wsl$\\<distro> の順に実在を調べ、
+見つかった方を `*wsl-unc-prefix-detected*' にキャッシュして返す。
+\\\\wsl.localhost は Windows 11 にしか無く、Windows 10 では \\\\wsl$ しか
+無いので、ここで両方を試すことでどちらの OS でも設定無しに動く。
+どちらも見つからなければ \\\\wsl.localhost (Windows 11 側の既定) に倒す。"
+  (or *wsl-unc-prefix*
+      *wsl-unc-prefix-detected*
+      (let ((found (or (and (wsl-unc-share-exists-p "\\\\wsl.localhost" distro)
+			    "\\\\wsl.localhost")
+		       (and (wsl-unc-share-exists-p "\\\\wsl$" distro)
+			    "\\\\wsl$"))))
+	(if found
+	    (setq *wsl-unc-prefix-detected* found)
+	  "\\\\wsl.localhost"))))
 
 (defvar *wsl-path-prefix* "/mnt/"
   "Windows ドライブがマウントされている Linux 側のプレフィックス")
 
 (defvar *wsl-command* "wsl.exe"
   "WSL 実行可能ファイル名")
+
+(defvar *wsl-implicit-shell* t
+  "非 nil なら、WSL プロジェクトのコンテキストで呼んだ `shell' は
+Windows 側 (*eshell*) ではなく WSL 側のシェルを暗黙に開く。
+VSCode が WSL フォルダを開いたときターミナルを自動で WSL にするのと
+同じ動作。nil なら従来どおり常にカレント側のシェルを開く。")
 
 (defvar *wsl-mode-hook* nil
   "wsl-mode 起動時のフック")
@@ -79,7 +123,7 @@
 	       (format nil "~C:~A" drive rest))))
     ;; /home/... などの WSL ルートパス
     (let* ((d (or distro *wsl-distribution* "Ubuntu"))
-	   (prefix (or unc-prefix *wsl-unc-prefix* "\\\\wsl.localhost"))
+	   (prefix (or unc-prefix (wsl-unc-prefix d)))
 	   (sep (if (string-match "^//" prefix) "/" "\\"))
 	   (clean-prefix (substitute-string (substitute-string prefix "[/\\\\]+$" "") "^[/\\\\]+" ""))
 	   (lead-sep (if (string-match "^//" prefix) "//" "\\\\"))
@@ -595,6 +639,27 @@ Windows 側なら nil。`build' が Windows/WSL の実行側を
   (let ((target (or dir (default-directory))))
     (when (wsl-project-p target)
       (wsl-current-distro target))))
+
+(defun wsl-implicit-shell-command-line (&optional dir)
+  "DIR (省略時は `default-directory') が WSL プロジェクトなら、WSL 側の
+シェルを開く wsl.exe コマンドライン文字列を返す。Windows 側のときや
+`*wsl-implicit-shell*' が nil のときは nil。
+`shell' のようにターミナルを起動するコマンドが起動する側を決めるのに
+使う。推論は build/git と同じく `wsl-project-p' /
+`wsl-current-distro' で、コマンドごとに散らさずここに置く。"
+  (when *wsl-implicit-shell*
+    (let ((target (or dir (default-directory))))
+      (when (wsl-project-p target)
+	(let ((distro (wsl-current-distro target))
+	      (wsl-dir (windows-path-to-wsl target)))
+	  (format nil "~A~A~A"
+		  *wsl-command*
+		  (if (and distro (plusp (length distro)))
+		      (format nil " -d ~A" distro)
+		    "")
+		  (if (and wsl-dir (plusp (length wsl-dir)))
+		      (format nil " --cd ~A" wsl-dir)
+		    "")))))))
 
 (defun wsl-git-command-for (git-args &optional dir)
   "DIR (省略時は `default-directory') が WSL プロジェクトなら、

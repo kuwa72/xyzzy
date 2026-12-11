@@ -11,7 +11,7 @@
 
 (export '(*shell-mode-hook* *shell-prompt-regexp* *shell-mode-map*
 	  *shell-ret* *shell-echo* shell shell-send-input shell-send-interrupt
-	  shell-alternate-send-input))
+	  shell-alternate-send-input shell-command-for-context))
 
 (defvar *shell-mode-hook* nil)
 (defvar *shell-prompt-regexp* "^[^#$%>?\n]*[#$%>?] *")
@@ -43,21 +43,37 @@
 	 (setq *shell-ret* "\n" *shell-echo* nil)))
   (run-hooks '*shell-mode-hook*))
 
+(defun shell-command-for-context ()
+  "`shell' が起動するシェルのコマンドラインを返す。
+WSL プロジェクトのコンテキストでは WSL 側のシェル (wsl.exe 経由)、
+そうでなければ *eshell*。WSL かどうかの判定そのものは wsl.l の
+`wsl-implicit-shell-command-line' に置いてあり、build/git と同じ
+推論 (wsl-project-p / wsl-current-distro) を使う。従来の動作に
+戻したいときは *wsl-implicit-shell* を nil にする。"
+  (or (and (fboundp 'wsl-implicit-shell-command-line)
+	   (wsl-implicit-shell-command-line))
+      *eshell*))
+
 (defun shell ()
   (interactive)
-  (set-buffer (get-buffer-create "*Shell*"))
-  (let ((proc (buffer-process (selected-buffer))))
-    (and proc (eq (process-status proc) ':run)
-	 (return-from shell t)))
-  (goto-char (point-max))
-  (shell-mode)
-  ;; **`:terminal t` を渡す** (issue #250)。eshell は画面を持つ子なので
-  ;; 端末エミュレータが要る。渡さないと出力がバッファのテキストとして
-  ;; 入ってしまい、カーソル移動やクリアが素のエスケープとして見える。
-  ;;
-  ;; 逆に `execute-subprocess` や flymake のようにテキストが欲しい側は
-  ;; 渡さない -- あちらは `set-process-filter` とバッファの中身が要る。
-  (make-process *eshell* :output (selected-buffer) :terminal t)
+  ;; **コマンドラインは呼び出し元バッファのコンテキストで決める。**
+  ;; *Shell* バッファに移ってからでは default-directory や
+  ;; バッファローカルの *wsl-project-distro* が呼び出し元のものでは
+  ;; なくなり、WSL プロジェクトからのディスパッチが効かない。
+  (let ((cmdline (shell-command-for-context)))
+    (set-buffer (get-buffer-create "*Shell*"))
+    (let ((proc (buffer-process (selected-buffer))))
+      (and proc (eq (process-status proc) ':run)
+	   (return-from shell t)))
+    (goto-char (point-max))
+    (shell-mode)
+    ;; **`:terminal t` を渡す** (issue #250)。eshell は画面を持つ子なので
+    ;; 端末エミュレータが要る。渡さないと出力がバッファのテキストとして
+    ;; 入ってしまい、カーソル移動やクリアが素のエスケープとして見える。
+    ;;
+    ;; 逆に `execute-subprocess` や flymake のようにテキストが欲しい側は
+    ;; 渡さない -- あちらは `set-process-filter` とバッファの中身が要る。
+    (make-process cmdline :output (selected-buffer) :terminal t))
   (let ((proc (buffer-process (selected-buffer))))
     (when (and proc (si:process-terminal-p proc))
       (set-minor-mode-map *terminal-map*))))
