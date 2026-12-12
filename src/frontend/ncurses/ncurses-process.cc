@@ -19,6 +19,7 @@
 #endif
 #include <termios.h>
 #include <errno.h>
+#include <vector>
 
 void refresh_screen (int);
 
@@ -623,6 +624,43 @@ public:
 // Lisp functions: synchronous process
 // ============================================================
 
+/* `call-process' のバッファ捕獲用パイプ。Win32 側と違ってスレッドは
+   使わず、親が select で EOF まで汲む。どちらもデコードと挿入は
+   子の終了後に core の `call_process_insert_output' へ任せる。 */
+struct call_process_posix_capture
+{
+  int read_fd;
+  int write_fd;
+  std::vector <u_char> bytes;
+
+  call_process_posix_capture () : read_fd (-1), write_fd (-1) {}
+
+  void close_all ()
+  {
+    if (read_fd >= 0)
+      close (read_fd);
+    if (write_fd >= 0)
+      close (write_fd);
+    read_fd = write_fd = -1;
+  }
+
+  void close_parent_write ()
+  {
+    if (write_fd >= 0)
+      close (write_fd);
+    write_fd = -1;
+  }
+
+  void close_child_side ()
+  {
+    if (read_fd >= 0)
+      close (read_fd);
+    if (write_fd >= 0)
+      close (write_fd);
+    read_fd = write_fd = -1;
+  }
+};
+
 lisp
 Fcall_process (lisp cmd, lisp keys)
 {
@@ -673,6 +711,37 @@ Fcall_process (lisp cmd, lisp keys)
   if (wait != Qnil && !realp (wait))
     wait = Qt;
 
+  /* バッファ捕獲は戻るまでに挿入する同期APIなので、子の終了を待つことが
+     意味の一部である (Win32 側と同じ)。 */
+  int capture_stdout = !no_std_handles && bufferp (lstdout);
+  int capture_stderr = (!no_std_handles && lstdout != lstderr
+                        && bufferp (lstderr));
+  int capture_output = capture_stdout || capture_stderr;
+  if (capture_output)
+    wait = Qt;
+
+  call_process_posix_capture stdout_capture, stderr_capture;
+  if (capture_stdout)
+    {
+      int fds[2];
+      if (pipe (fds) < 0)
+        file_error (errno);
+      stdout_capture.read_fd = fds[0];
+      stdout_capture.write_fd = fds[1];
+    }
+  if (capture_stderr)
+    {
+      int fds[2];
+      if (pipe (fds) < 0)
+        {
+          int error = errno;
+          stdout_capture.close_all ();
+          file_error (error);
+        }
+      stderr_capture.read_fd = fds[0];
+      stderr_capture.write_fd = fds[1];
+    }
+
   /* **fork の前に組む** (build_environ の注を参照)。 */
   void *envblock;
   char **envp = build_environ (find_keyword (Kenviron, keys), envblock);
@@ -680,6 +749,8 @@ Fcall_process (lisp cmd, lisp keys)
   pid_t pid = fork ();
   if (pid < 0)
     {
+      stdout_capture.close_all ();
+      stderr_capture.close_all ();
       xfree (envblock);         /* FEsimple_error は longjmp する */
       FEsimple_error (Ecreate_thread_failed);
     }
@@ -694,21 +765,30 @@ Fcall_process (lisp cmd, lisp keys)
               int fd = open (infile, O_RDONLY);
               if (fd >= 0) { dup2 (fd, STDIN_FILENO); close (fd); }
             }
-          if (*outfile)
+          if (capture_stdout)
+            dup2 (stdout_capture.write_fd, STDOUT_FILENO);
+          else if (*outfile)
             {
               int fd = open (outfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
               if (fd >= 0) { dup2 (fd, STDOUT_FILENO); close (fd); }
             }
-          if (lstdout != lstderr && *errfile)
+          if (lstdout != lstderr)
             {
-              int fd = open (errfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-              if (fd >= 0) { dup2 (fd, STDERR_FILENO); close (fd); }
+              if (capture_stderr)
+                dup2 (stderr_capture.write_fd, STDERR_FILENO);
+              else if (*errfile)
+                {
+                  int fd = open (errfile, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                  if (fd >= 0) { dup2 (fd, STDERR_FILENO); close (fd); }
+                }
             }
-          else if (lstdout == lstderr && *outfile)
+          else
             {
-              // stderr → same as stdout
+              // stderr → same as stdout (file capture and pipe capture alike)
               dup2 (STDOUT_FILENO, STDERR_FILENO);
             }
+          stdout_capture.close_child_side ();
+          stderr_capture.close_child_side ();
         }
 
       if (*dir && chdir (dir) < 0)
@@ -730,6 +810,68 @@ Fcall_process (lisp cmd, lisp keys)
 
   // Parent
   xfree (envblock);
+  stdout_capture.close_parent_write ();
+  stderr_capture.close_parent_write ();
+
+  if (capture_output)
+    {
+      /* 子を待つ前にパイプを汲む。先に waitpid すると、出力がパイプの
+         容量を超えた瞬間に子は書き込みで止まり、親は終了を待ってここで
+         止まる。stdout/stderr が別パイプのときも select で並行に汲む。 */
+      while ((capture_stdout && stdout_capture.read_fd >= 0)
+             || (capture_stderr && stderr_capture.read_fd >= 0))
+        {
+          fd_set rfds;
+          FD_ZERO (&rfds);
+          int maxfd = -1;
+          if (capture_stdout && stdout_capture.read_fd >= 0)
+            {
+              FD_SET (stdout_capture.read_fd, &rfds);
+              maxfd = max (maxfd, stdout_capture.read_fd);
+            }
+          if (capture_stderr && stderr_capture.read_fd >= 0)
+            {
+              FD_SET (stderr_capture.read_fd, &rfds);
+              maxfd = max (maxfd, stderr_capture.read_fd);
+            }
+
+          int ready;
+          do
+            ready = select (maxfd + 1, &rfds, 0, 0, 0);
+          while (ready < 0 && errno == EINTR);
+          if (ready < 0)
+            break;
+
+          u_char buf[4096];
+          if (capture_stdout && stdout_capture.read_fd >= 0
+              && FD_ISSET (stdout_capture.read_fd, &rfds))
+            {
+              ssize_t n = read (stdout_capture.read_fd, buf, sizeof buf);
+              if (n > 0)
+                stdout_capture.bytes.insert (stdout_capture.bytes.end (),
+                                             buf, buf + n);
+              else
+                {
+                  close (stdout_capture.read_fd);
+                  stdout_capture.read_fd = -1;
+                }
+            }
+          if (capture_stderr && stderr_capture.read_fd >= 0
+              && FD_ISSET (stderr_capture.read_fd, &rfds))
+            {
+              ssize_t n = read (stderr_capture.read_fd, buf, sizeof buf);
+              if (n > 0)
+                stderr_capture.bytes.insert (stderr_capture.bytes.end (),
+                                             buf, buf + n);
+              else
+                {
+                  close (stderr_capture.read_fd);
+                  stderr_capture.read_fd = -1;
+                }
+            }
+        }
+    }
+
   DWORD exit_code = 0;
   if (wait == Qt)
     {
@@ -748,6 +890,18 @@ Fcall_process (lisp cmd, lisp keys)
       if (w > 0)
         usleep ((useconds_t)(w * 1000000));
     }
+
+  if (capture_output)
+    {
+      if (capture_stdout && !stdout_capture.bytes.empty ())
+        call_process_insert_output (lstdout, &stdout_capture.bytes[0],
+                                    stdout_capture.bytes.size ());
+      if (capture_stderr && !stderr_capture.bytes.empty ())
+        call_process_insert_output (lstderr, &stderr_capture.bytes[0],
+                                    stderr_capture.bytes.size ());
+    }
+  stdout_capture.close_all ();
+  stderr_capture.close_all ();
 
   return wait == Qt ? make_fixnum (exit_code) : Qt;
 }

@@ -46,3 +46,15 @@ xyzzy リリースノート
     行っている推論 (`wsl-project-p` / `wsl-current-distro`) と同じ層
     (`wsl-implicit-shell-command-line`) でディスパッチする。
     従来の動作が欲しい場合は `*wsl-implicit-shell*` を `nil` にする。
+
+### プロセス
+
+  * `call-process` の `:output` / `:error` にバッファを渡せるようにした。
+    これまではファイル名しか受け付けず、バッファを渡すと黙って無視されて
+    子プロセスは xyzzy 自身の標準ハンドルを引き継ぐため、実機 Windows では
+    出力がどこにも残らなかった (issue #447。Wine で動くように見えるのは
+    コンソールの扱いが違うだけ)。バッファが指定されたときはパイプを作って
+    子の出力を読み取りスレッド (Win32) / `select` ループ (POSIX) で回収し、
+    プロセス終了後に `*default-process-encoding*` でデコードしてバッファの
+    末尾へ挿入する。`wsl.l` がやっていたテンポラリファイル経由の回避策が
+    要らなくなる。

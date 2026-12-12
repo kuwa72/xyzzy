@@ -7,6 +7,8 @@
 #include "mainframe.h"
 #include "term.h"
 
+#include <vector>
+
 /* The environment block handed to CreateProcessW. It is UTF-16 throughout:
    an entry may hold a pathname, and the ANSI block this class used to build
    alongside was dead code that squeezed those through CP932. */
@@ -183,6 +185,88 @@ open_for_write (dyn_handle &dh, const wchar_t *path, lisp lpath,
     file_error (GetLastError (), lpath);
 }
 
+/* `call-process' のバッファ捕獲。子の出力をメモリへ汲むだけの小さい
+   読み取りスレッドで、パイプがいっぱいでも子が止まらないようにする。
+   バッファへのデコードと挿入は同期APIの呼び出しスレッドへ戻ってから行う。 */
+struct call_process_pipe_capture
+{
+  dyn_handle read_side;
+  dyn_handle write_side;
+  dyn_handle thread;
+  std::vector <u_char> bytes;
+  DWORD read_error;
+
+  call_process_pipe_capture () : read_error (0) {}
+
+  static u_int WINAPI read_thread (void *p)
+  {
+    call_process_pipe_capture *capture = (call_process_pipe_capture *)p;
+    u_char buf[4096];
+    while (1)
+      {
+        DWORD nread;
+        if (!ReadFile (capture->read_side, buf, sizeof buf, &nread, 0))
+          {
+            DWORD error = GetLastError ();
+            if (error != ERROR_BROKEN_PIPE)
+              capture->read_error = error;
+            break;
+          }
+        if (!nread)
+          break;
+        try
+          {
+            capture->bytes.insert (capture->bytes.end (), buf, buf + nread);
+          }
+        catch (...)
+          {
+            capture->read_error = ERROR_NOT_ENOUGH_MEMORY;
+            break;
+          }
+      }
+    return 0;
+  }
+
+  void create (SECURITY_ATTRIBUTES *sa)
+  {
+    if (!pipe (read_side, write_side, sa, 0))
+      file_error (GetLastError ());
+    /* 親が読む側まで子へ継がせない。これが残っていると、子が孫プロセスを
+       残して exit したときに EOF が来ず、捕獲側がいつまでも待つ。 */
+    if (!SetHandleInformation (read_side, HANDLE_FLAG_INHERIT, 0))
+      file_error (GetLastError ());
+  }
+
+  int start ()
+  {
+    u_int thread_id;
+    HANDLE h = HANDLE (_beginthreadex (0, 0, read_thread, this, 0, &thread_id));
+    if (!h)
+      return 0;
+    thread.fix (h);
+    return 1;
+  }
+
+  /* 親側の書き込み口を閉じる。子が持つ写りだけを残す。 */
+  void close_parent_write ()
+  {
+    write_side.close ();
+  }
+
+  /* 読み取りスレッドの終了を待ってからオブジェクトを畳む。スレッドが
+     bytes / handles を触っている間にスタックオブジェクトを壊さないため。 */
+  void finish ()
+  {
+    close_parent_write ();
+    if (thread.valid ())
+      {
+        WaitForSingleObject (thread, INFINITE);
+        thread.close ();
+      }
+    read_side.close ();
+  }
+};
+
 static int
 show_window_parameter (lisp lshow, int defalt)
 {
@@ -238,6 +322,16 @@ Fcall_process (lisp cmd, lisp keys)
   if (wait != Qnil && !realp (wait))
     wait = Qt;
 
+  /* バッファ捕獲は戻るまでに挿入する同期APIなので、子の終了を待つことが
+     意味の一部である。`:wait' がなくても待つ (これまではバッファを渡しても
+     パイプすら作られず、捕獲は成立していなかった)。 */
+  int capture_stdout = !no_std_handles && bufferp (lstdout);
+  int capture_stderr = (!no_std_handles && lstdout != lstderr
+                        && bufferp (lstderr));
+  int capture_output = capture_stdout || capture_stderr;
+  if (capture_output)
+    wait = Qt;
+
   SECURITY_ATTRIBUTES sa;
   sa.nLength = sizeof sa;
   sa.lpSecurityDescriptor = 0;
@@ -249,6 +343,12 @@ Fcall_process (lisp cmd, lisp keys)
   if (lstdout != lstderr)
     open_for_write (herr, errfile, lstderr, &sa);
 
+  call_process_pipe_capture stdout_capture, stderr_capture;
+  if (capture_stdout)
+    stdout_capture.create (&sa);
+  if (capture_stderr)
+    stderr_capture.create (&sa);
+
   STARTUPINFOW si;
   memset (&si, 0, sizeof si);
   si.cb = sizeof si;
@@ -258,10 +358,29 @@ Fcall_process (lisp cmd, lisp keys)
     {
       si.dwFlags |= STARTF_USESTDHANDLES;
       si.hStdInput = hin.valid () ? (HANDLE)hin : GetStdHandle (STD_INPUT_HANDLE);
-      si.hStdOutput = hout.valid () ? (HANDLE)hout : GetStdHandle (STD_OUTPUT_HANDLE);
+      si.hStdOutput = (capture_stdout
+                       ? (HANDLE)stdout_capture.write_side
+                       : hout.valid () ? (HANDLE)hout : GetStdHandle (STD_OUTPUT_HANDLE));
       si.hStdError = (lstdout != lstderr
-                      ? herr.valid () ? (HANDLE)herr : GetStdHandle (STD_ERROR_HANDLE)
-                      : hout.valid () ? (HANDLE)hout : GetStdHandle (STD_ERROR_HANDLE));
+                      ? capture_stderr
+                        ? (HANDLE)stderr_capture.write_side
+                        : herr.valid () ? (HANDLE)herr : GetStdHandle (STD_ERROR_HANDLE)
+                      : capture_stdout
+                        ? (HANDLE)stdout_capture.write_side
+                        : hout.valid () ? (HANDLE)hout : GetStdHandle (STD_ERROR_HANDLE));
+    }
+
+  if (capture_stdout && !stdout_capture.start ())
+    {
+      stderr_capture.finish ();
+      stdout_capture.finish ();
+      FEsimple_error (Ecreate_thread_failed);
+    }
+  if (capture_stderr && !stderr_capture.start ())
+    {
+      stdout_capture.finish ();
+      stderr_capture.finish ();
+      FEsimple_error (Ecreate_thread_failed);
     }
 
   WINFS::SetCurrentDirectory (dir_w);
@@ -275,12 +394,23 @@ Fcall_process (lisp cmd, lisp keys)
                                (void *)env.wstr (), dir_w, &si, &pi);
   int error = GetLastError ();
 
+  /* 親の写りは起動の成否に関係なくすぐ閉じる。成功時は子の写りだけが
+     残り、失敗時はこれで読み取りスレッドへ EOF が届く。 */
+  if (capture_stdout)
+    stdout_capture.close_parent_write ();
+  if (capture_stderr)
+    stderr_capture.close_parent_write ();
+
   pathname2wstr (xsymbol_value (Qdefault_dir), dir_w);
   WINFS::SetCurrentDirectory (dir_w);
 
   DWORD exit_code = 0;
   if (!result)
-    FEsimple_win32_error (error, cmd);
+    {
+      stdout_capture.finish ();
+      stderr_capture.finish ();
+      FEsimple_win32_error (error, cmd);
+    }
 
   CloseHandle (pi.hThread);
   if (wait == Qt)
@@ -298,6 +428,20 @@ Fcall_process (lisp cmd, lisp keys)
       DWORD d = min (DWORD (w * 1000), 300000UL);
       if (d > 0)
         WaitForInputIdle (pi.hProcess, d);
+    }
+
+  if (capture_output)
+    {
+      /* EOF まで読み切ってから戻る。パイプはバッファではなくメモリへ
+         汲まれているので、大きな出力でも子が書き込みで止まらない。 */
+      stdout_capture.finish ();
+      stderr_capture.finish ();
+      if (capture_stdout && !stdout_capture.bytes.empty ())
+        call_process_insert_output (lstdout, &stdout_capture.bytes[0],
+                                    stdout_capture.bytes.size ());
+      if (capture_stderr && !stderr_capture.bytes.empty ())
+        call_process_insert_output (lstderr, &stderr_capture.bytes[0],
+                                    stderr_capture.bytes.size ());
     }
   CloseHandle (pi.hProcess);
 
