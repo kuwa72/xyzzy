@@ -32,9 +32,42 @@
 
 (defvar-local *find-error-scanner* nil)
 
+(defun find-errors-normalize-file-name (name)
+  "エラー行から取り出したファイル名を xyzzy が開く形に正規化する。
+
+UNC パスの先頭 `//' だけは潰さない。`[/\\\\]+' を一括で `/' へ
+置き換えると `//wsl.localhost/...' が `/wsl.localhost/...' になり、
+Windows には無い別のパスへ変わってしまう (#448)。kotlinc の出す
+`file:' URI は開く前に剥がす (#450)。"
+  (setq name (string-trim " \t" name))
+  (when (string-match "^file:" name)
+    (setq name (subseq name 5))
+    ;; file:///path は scheme のあとの 2 個が authority 終端で、残りの
+    ;; 1 個がパスの先頭。file:////wsl... なら残る 2 個が UNC の先頭。
+    ;; WSL ログ翻訳は file://\\wsl... という形も作るので、その場合も
+    ;; URI の / 2 個を落として UNC 本体 (\\wsl...) から読み直す。
+    (when (and (> (length name) 2)
+	       (eql (char name 0) #\/)
+	       (eql (char name 1) #\/)
+	       (member (char name 2) '(#\/ #\\)))
+      (setq name (subseq name 2)))
+    ;; Windows では file:///C:/... と出る。URI 上の /C:/ は開くときには
+    ;; ドライブパス C:/ へ戻す。
+    (when (string-match "^/\\([a-zA-Z]\\):" name)
+      (setq name (subseq name 1))))
+  (let* ((len (length name))
+	 (separator '(#\/ #\\))
+	 (unc (and (> len 1)
+		   (member (char name 0) separator)
+		   (member (char name 1) separator)
+		   (or (= len 2)
+		       (not (member (char name 2) separator)))))
+	 (body (substitute-string (if unc (subseq name 2) name) "[/\\]+" "/")))
+    (if unc (concat "//" body) body)))
+
 (defun find-errors-get-buffer (name later)
   (setq name (string-trim " \t" name))
-  (let ((file (substitute-string name "[/\\]+" "/"))
+  (let ((file (find-errors-normalize-file-name name))
 	buffer)
     (cond ((equal (car *last-error*) file)
 	   (cdr *last-error*))
@@ -59,6 +92,14 @@
   (list
    ;; file(line) / file(line,col): MSVC 系と tsc 系
    (list (compile-regexp "^\\(.+\\)[ \t]*(\\([0-9]+\\)[,)]") 1 2)
+   ;; Maven compiler: [ERROR] file.java:[line,col] ...
+   ;; 桁は今のエラージャンプでは使わない (この表は行番号しか返せない)。
+   (list (compile-regexp "^\\[ERROR\\][ \t]+\\(.+\\)[:：]\\[\\([0-9]+\\),[0-9]+\\]") 1 2)
+   ;; kotlinc: e: file:///file.kt:line:col ...
+   ;; URI は find-errors-normalize-file-name が開くパスへ戻す。
+   (list (compile-regexp "^e:[ \t]+\\(file:.+\\)[:：]\\([0-9]+\\)[:：][0-9]+\\([:： \t]\\|$\\)") 1 2)
+   ;; PHP: ... in file.php on line N / thrown in file.php on line N
+   (list (compile-regexp "^.*\\bin[ \t]+\\(.+\\)[ \t]+on line[ \t]+\\([0-9]+\\)") 1 2)
    (list (compile-regexp "^\\(.+\\)[:：][ \t]*\\([0-9]+\\)\\([:： \t]\\|$\\)") 1 2)
    (list (compile-regexp "^[^ \n]+ \\(.+\\) \\([0-9]+\\):") 1 2)
    (list (compile-regexp "^[^ \n]+ [^ \n]+ \\(.+\\) \\([0-9]+\\):") 1 2)
@@ -68,9 +109,9 @@
    (list (compile-regexp "^[ \t]*-->[ \t]+\\(.+\\)[:：]\\([0-9]+\\)[:：][0-9]+") 1 2)
    ;; clojure:   Syntax error compiling at (foo.clj:line:col)
    ;;          at user$eval.invoke(foo.clj:line)
-   ;; **ファイル名に : を許さない** のは greedy な前置きが最後の `(' に
-   ;; 食いついても `foo.clj:11:2' を `foo.clj' `11' と正しく割るため。
-   (list (compile-regexp "^.*(\\([^(): \t]+\\)[:：]\\([0-9]+\\)") 1 2)
+   ;; ファイル名の `:' は Windows のドライブレターだけ許す。無条件に
+   ;; 許すと `foo.clj:11:2' をどこで切るか分からなくなる (#450)。
+   (list (compile-regexp "^.*(\\([A-Za-z]:[^(): \t]*\\|[^(): \t]+\\)[:：]\\([0-9]+\\)") 1 2)
    ;; chez scheme:   at line N, char C of file.ss
    (list (compile-regexp "^[ \t]*at line \\([0-9]+\\)[^\n]*of \\([^ \t\n]+\\)") 2 1)))
 

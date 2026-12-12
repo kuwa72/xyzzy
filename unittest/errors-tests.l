@@ -251,6 +251,89 @@ build-error-list はポイントから前方向に走査するので、呼ぶ側
   => ("main.go" 6))
 
 ;;; ------------------------------------------------------------------
+;;; issue #448: UNC パスの先頭を潰さない
+;;;
+;;; `//wsl.localhost/...' は 2 個目までが UNC のホスト側の区切りで、
+;;; 1 個へ潰すと別のパスになる。実ファイルを作れないので、
+;;; find-errors-get-buffer が file-exist-p へ渡す名前そのものを固定する。
+
+(deftest find-errors-passes-unc-to-file-exist-p ()
+  "UNC パスの先頭 // を保ったまま file-exist-p へ渡す (#448)"
+  (errors-test-reset)
+  (let ((target (errors-test-target "unc-target" 3))
+	(seen nil)
+	(orig-file-exist-p (symbol-function 'file-exist-p))
+	(orig-get-file-buffer (symbol-function 'get-file-buffer)))
+    (unwind-protect
+	(progn
+	  (setf (symbol-function 'file-exist-p)
+		(lambda (path) (setq seen path) t))
+	  (setf (symbol-function 'get-file-buffer)
+		(lambda (path) target))
+	  (and (eq (ed::find-errors-get-buffer
+		    "//wsl.localhost/Ubuntu/home/user/a.c" nil)
+		   target)
+	       seen))
+      (setf (symbol-function 'file-exist-p) orig-file-exist-p)
+      (setf (symbol-function 'get-file-buffer) orig-get-file-buffer)
+      (errors-test-cleanup target)))
+  => "//wsl.localhost/Ubuntu/home/user/a.c")
+
+(deftest error-file-name-normalization-keeps-unc-and-slashes ()
+  "UNC の先頭だけ保ち、残りの重複した / と \\ は / へ寄せる (#448)"
+  (list (ed::find-errors-normalize-file-name
+	 "//wsl.localhost/Ubuntu/home/user/a.c")
+	(ed::find-errors-normalize-file-name
+	 "\\\\wsl.localhost\\Ubuntu\\home\\user\\a.c")
+	(ed::find-errors-normalize-file-name "C:\\work\\\\src\\a.c")
+	(ed::find-errors-normalize-file-name "src//sub//a.c"))
+  => ("//wsl.localhost/Ubuntu/home/user/a.c"
+      "//wsl.localhost/Ubuntu/home/user/a.c"
+      "C:/work/src/a.c"
+      "src/sub/a.c"))
+
+;;; ------------------------------------------------------------------
+;;; issue #450: ツールチェーンごとの形式
+
+(deftest error-format-maven ()
+  "Maven compiler: [ERROR] file.java:[line,col] ..."
+  (list (errors-test-jump "/home/u/Foo.java" 20
+			  '("[ERROR] /home/u/Foo.java:[12,5] cannot find symbol"))
+	(errors-test-jump "C:/src/Foo.java" 20
+			  '("[ERROR] C:/src/Foo.java:[7,19] cannot find symbol")))
+  => (("/home/u/Foo.java" 12)
+      ("C:/src/Foo.java" 7)))
+
+(deftest error-format-kotlinc ()
+  "kotlinc: e: file:///file.kt:line:col ..."
+  (errors-test-jump "file:///home/u/File.kt" 20
+		    '("e: file:///home/u/File.kt:5:12 unresolved reference: x"))
+  => ("file:///home/u/File.kt" 5))
+
+(deftest error-file-name-normalization-file-uri ()
+  "kotlinc の file: URI を開けるパスへ戻す (#450)"
+  (list (ed::find-errors-normalize-file-name "file:///home/u/File.kt")
+	(ed::find-errors-normalize-file-name "file:///C:/work/File.kt")
+	(ed::find-errors-normalize-file-name
+	 "file:////wsl.localhost/Ubuntu/home/u/File.kt")
+	(ed::find-errors-normalize-file-name
+	 "file://\\\\wsl.localhost\\Ubuntu\\home\\u\\File.kt"))
+  => ("/home/u/File.kt"
+      "C:/work/File.kt"
+      "//wsl.localhost/Ubuntu/home/u/File.kt"
+      "//wsl.localhost/Ubuntu/home/u/File.kt"))
+
+(deftest error-format-php ()
+  "PHP: in file.php on line N / thrown in file.php on line N"
+  (list (errors-test-jump "/var/www/index.php" 20
+			  '("PHP Parse error:  syntax error, unexpected end of file in /var/www/index.php on line 3"))
+	(errors-test-jump "/var/www/exception.php" 20
+			  '("PHP Fatal error:  Uncaught Error: boom in /var/www/exception.php on line 8"
+			    "Stack trace:" "#0 {main}" "  thrown in /var/www/exception.php on line 8")))
+  => (("/var/www/index.php" 3)
+      ("/var/www/exception.php" 8)))
+
+;;; ------------------------------------------------------------------
 ;;; Lisp/Scheme 系処理系のエラー出力形式
 ;;;
 ;;; elisp/racket/chicken は file:line[:col] 系に乗る。clojure は
@@ -287,6 +370,12 @@ build-error-list はポイントから前方向に走査するので、呼ぶ側
 		    '("Execution error at user/eval1 (REPL:1)."
 		      "Syntax error compiling at (foo.clj:11:2)."))
   => ("foo.clj" 11))
+
+(deftest error-format-clojure-windows-drive ()
+  "clojure stack trace のファイル名は Windows のドライブレターを含んでもよい (#450)"
+  (errors-test-jump "C:/src/foo.clj" 20
+		    '("Syntax error compiling at (C:/src/foo.clj:11:2)."))
+  => ("C:/src/foo.clj" 11))
 
 (deftest error-format-chez ()
   "chez: Exception ... at line N, char C of file.ss"

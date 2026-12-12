@@ -214,6 +214,17 @@
       "make[1]: Entering directory '\\\\wsl.localhost\\Ubuntu\\home\\user\\proj'"
       "(\\\\wsl.localhost\\Ubuntu\\home\\user\\a.o): undefined ref"))
 
+(deftest wsl-translate-log-paths-file-uri ()
+  "file: URI の中の Linux パスも翻訳する (#450)
+
+kotlinc は `e: file:///home/...:行:桁' と出す。URI の先頭
+`file://' を残して、その後ろの絶対パスだけを UNC へ写さないと、
+errors.l が URI を剥がしたときに Linux 側のパスへ戻って開けない。"
+  (let ((*wsl-unc-prefix* "\\\\wsl.localhost"))
+    (wsl-translate-log-paths
+     "e: file:///home/user/File.kt:5:12 unresolved reference: x" "Ubuntu"))
+  => "e: file://\\\\wsl.localhost\\Ubuntu\\home\\user\\File.kt:5:12 unresolved reference: x")
+
 (deftest wsl-utf16le-string-p-test ()
   "バイト列文字列が UTF-16LE かどうかの判定 (#402)"
   (list (wsl-utf16le-string-p "U\0b\0u\0n\0t\0u\0\r\0\n\0")
