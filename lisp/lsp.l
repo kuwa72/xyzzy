@@ -15,6 +15,7 @@
 	  lsp-make-did-change-params lsp-make-did-close-params
 	  lsp-extract-diagnostics lsp-parse-location
 	  lsp-path-to-uri lsp-uri-to-path lsp-wsl-server-command
+	  lsp-percent-decode lsp-uri-encode-path lsp-encode-utf8 lsp-project-root
 	  lsp-start-server lsp-stop-server
 	  lsp-server-installed-p lsp-install-server *lsp-last-install-log*
 	  lsp-decode-utf8 lsp-notify-open lsp-notify-change lsp-notify-save
@@ -311,6 +312,86 @@
 ;;; ------------------------------------------------------------------
 ;;; 3. URI / パス相互変換 & WSL 透過トランスレータ (Issue #345)
 
+(defun lsp-percent-decode (str)
+  "URI の percent-encoding をデコードする。
+
+連続する `%XX' は UTF-8 のバイト列としてデコードする (`lsp-decode-utf8' 経由)。
+`%' を含まない文字 — 非 ASCII を含む — はそのまま残し、`%' の後に 16 進 2 桁が
+続かない場合も `%' をそのまま残す。入力に `%' が無ければ入力そのものを返すので、
+素のパスは (同一オブジェクトとして) 素通しである。"
+  (if (not (and (stringp str) (string-match "%" str)))
+      str
+    (let ((out (make-string-output-stream))
+	  (len (length str))
+	  (i 0))
+      (labels ((hex-val (c)
+		 (digit-char-p c 16))
+	       (percent-at-p ()
+		 (and (< (+ i 2) len)
+		      (char= (char str i) #\%)
+		      (hex-val (char str (+ i 1)))
+		      (hex-val (char str (+ i 2))))))
+	(while (< i len)
+	  (if (percent-at-p)
+	      ;; 連続する %XX をバイト列に集めてから UTF-8 としてデコードする。
+	      ;; 1 バイトずつ code-char すると多バイト文字がバラける。
+	      (let ((bytes (make-string-output-stream)))
+		(while (percent-at-p)
+		  (write-char (code-char
+			       (+ (ash (hex-val (char str (+ i 1))) 4)
+				  (hex-val (char str (+ i 2)))))
+			      bytes)
+		  (incf i 3))
+		(princ (lsp-decode-utf8 (get-output-stream-string bytes)) out))
+	    (progn
+	      (write-char (char str i) out)
+	      (incf i))))
+	(get-output-stream-string out)))))
+
+(defun lsp-encode-utf8 (str)
+  "文字列を UTF-8 のバイト列 (1 文字 = 1 バイトの文字列) へ変換する。
+`lsp-decode-utf8' の逆。"
+  (let ((out (make-string-output-stream)))
+    (dotimes (i (length str))
+      (let ((cp (char-code (char str i))))
+	(cond ((< cp #x80)
+	       (write-char (code-char cp) out))
+	      ((< cp #x800)
+	       (write-char (code-char (logior #xC0 (ash cp -6))) out)
+	       (write-char (code-char (logior #x80 (logand cp #x3F))) out))
+	      ((< cp #x10000)
+	       (write-char (code-char (logior #xE0 (ash cp -12))) out)
+	       (write-char (code-char (logior #x80 (logand (ash cp -6) #x3F))) out)
+	       (write-char (code-char (logior #x80 (logand cp #x3F))) out))
+	      (t
+	       (write-char (code-char (logior #xF0 (ash cp -18))) out)
+	       (write-char (code-char (logior #x80 (logand (ash cp -12) #x3F))) out)
+	       (write-char (code-char (logior #x80 (logand (ash cp -6) #x3F))) out)
+	       (write-char (code-char (logior #x80 (logand cp #x3F))) out)))))
+    (get-output-stream-string out)))
+
+(defun lsp-uri-encode-path (path)
+  "ファイルパスを URI のパス部として percent-encode する。
+
+英数字と RFC 3986 のパス部で安全な文字 (`-._~!$&'()*+,;=:@/') はそのまま残し、
+それ以外 (スペース・`%'・`#'・非 ASCII など) は UTF-8 バイト列へ変換してから
+`%XX' (大文字 16 進) へエンコードする。`/' はパスの区切りなので残す。"
+  (let ((bytes (lsp-encode-utf8 path))
+	(out (make-string-output-stream))
+	;; RFC 3986: unreserved + sub-delims + ":" "@" + "/" (パス区切り)
+	(safe "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/")
+	(hex "0123456789ABCDEF"))
+    (dotimes (i (length bytes))
+      (let* ((c (char bytes i))
+	     (code (char-code c)))
+	(if (and (< code 128) (find c safe))
+	    (write-char c out)
+	  (progn
+	    (write-char #\% out)
+	    (write-char (char hex (ash code -4)) out)
+	    (write-char (char hex (logand code #xF)) out)))))
+    (get-output-stream-string out)))
+
 (defun lsp-path-to-uri (path &optional distro)
   "ファイルパス (Windows ローカルパスまたは WSL UNC パス) を LSP 用の file:// URI に変換する。"
   (unless (stringp path)
@@ -322,23 +403,28 @@
       (let ((linux-path (if (fboundp 'windows-path-to-wsl)
 			    (windows-path-to-wsl path)
 			  path)))
-	(concat "file:///" (substitute-string (map-backslash-to-slash linux-path) "^/+" "")))
+	(concat "file:///" (lsp-uri-encode-path
+			    (substitute-string (map-backslash-to-slash linux-path) "^/+" ""))))
     (let ((norm (map-backslash-to-slash path)))
       (cond
        ;; ドライブレター形式 (C:/... や c:/...)
        ((string-match "^\\([a-zA-Z]:.*\\)$" norm)
-	(concat "file:///" norm))
+	(concat "file:///" (lsp-uri-encode-path norm)))
        ;; Linux パス (/home/... など)
        ((string-match "^/+" norm)
-	(concat "file:///" (substitute-string norm "^/+" "")))
+	(concat "file:///" (lsp-uri-encode-path (substitute-string norm "^/+" ""))))
        (t
-	(concat "file:///" norm))))))
+	(concat "file:///" (lsp-uri-encode-path norm)))))))
 
 (defun lsp-uri-to-path (uri &optional distro)
   "LSP の file:// URI を xyzzy で開くためのファイルパス (Windows パスまたは WSL UNC パス) に変換する。"
   (unless (stringp uri)
     (return-from lsp-uri-to-path nil))
-  (let ((clean (substitute-string uri "^file:/*" "/")))
+  ;; **percent-decode はドライブレターの判定より先。** typescript-language-server
+  ;; は `file:///z%3A/...' のようにドライブレターの `:' までエンコードして返すので、
+  ;; デコードしないと `[a-zA-Z]:' に一致せず Linux パス扱いされ、WSL UNC パス
+  ;; `\\wsl.localhost\...\z%3A\...' という壊れたパスへ化けていた (Issue #451)。
+  (let ((clean (lsp-percent-decode (substitute-string uri "^file:/*" "/"))))
     ;; ドライブレター形式 (/C:/... -> C:/...)
     (if (string-match "^/\\([a-zA-Z]:/.*\\)$" clean)
 	(match-string 1)
@@ -456,6 +542,7 @@
     ("rust-mode" . "rust-analyzer")
     ("go-mode" . "gopls")
     ("javascript-mode" . "typescript-language-server --stdio")
+    ("typescript-mode" . "typescript-language-server --stdio")
     ("yaml-mode" . "yaml-language-server --stdio")
     ("json-mode" . "vscode-json-language-server --stdio"))
   "メジャーモード名と既定の言語サーバーコマンドの対応表")
@@ -903,6 +990,29 @@ WSL プロジェクト内または明示的に DISTRO が指定された場合�
   (let ((file (get-buffer-file-name)))
     (and file (lsp-path-to-uri (namestring file)))))
 
+(defun lsp-project-root (&optional base)
+  "BASE (ファイルまたはディレクトリ) から project.l のルートマーカー
+(`.git' / `package.json' / `Cargo.toml' など) を遡ってプロジェクトルートを返す。
+マーカーが見つからなければ nil。
+
+**固定で `default-directory' を使ってはいけない** (Issue #451)。
+バッファのあるディレクトリとカレントディレクトリが違うと、サーバーは
+`default-directory' を rootUri として起動し、プロジェクトの外からは
+シンボル解決も診断もできなかった。"
+  (require "project")
+  (and (fboundp 'project-find-root-directory)
+       (let* ((start (or base (get-buffer-file-name) (default-directory)))
+	      (start (and start (namestring start)))
+	      ;; project-find-root-directory は truename を取るので、存在しない
+	      ;; ファイル (まだ保存していないバッファ) を渡すと error になる。
+	      ;; ファイルなら親ディレクトリへ倒してから渡す。
+	      (dir (and start
+			(if (file-directory-p start)
+			    start
+			  (directory-namestring start)))))
+	 (and dir
+	      (ignore-errors (project-find-root-directory dir))))))
+
 (defun lsp-connect ()
   "このバッファの言語サーバーにつなぎ、didOpen を送る。"
   (let ((server (cdr (assoc (lsp-mode-name) *lsp-default-servers* :test #'string=)))
@@ -915,9 +1025,15 @@ WSL プロジェクト内または明示的に DISTRO が指定された場合�
       (message "This buffer is not visiting a file.")
       nil)
      (t
-      (let ((client (or (find server *lsp-clients*
-			       :key #'lsp-client-command :test #'string=)
-			(lsp-start-server server))))
+      ;; ルートが違えば別のサーバーである。コマンドだけで再利用すると、
+      ;; 前に開いたプロジェクトの rootUri のまま別プロジェクトのファイルを
+      ;; 送ることになる (Issue #451)。
+      (let* ((root (or (lsp-project-root) (default-directory)))
+	     (client (or (find-if #'(lambda (c)
+				      (and (string= (lsp-client-command c) server)
+					   (string= (lsp-client-root-path c) root)))
+				  *lsp-clients*)
+			 (lsp-start-server server root))))
 	(setq lsp-client client)
 	(setq lsp-document-uri uri)
 	(setq lsp-last-synced (buffer-modified-count))
