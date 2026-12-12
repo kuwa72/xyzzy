@@ -46,6 +46,35 @@ process_io_encoding (lisp &incode, lisp &outcode, lisp keys)
   outcode = process_char_encoding (find_keyword (Koutcode, keys));
 }
 
+/* `call-process' でバッファ捕獲した生バイトを、プロセス入力と同じ約束
+   (`*default-process-encoding*`, CR 除去) でバッファの末尾へ入れる。
+   同期APIなので、GUI スレッドが子プロセスの終了を待ったあとにだけ呼ぶ。 */
+void
+call_process_insert_output (lisp buffer, const u_char *data, size_t size)
+{
+  if (!size)
+    return;
+
+  Buffer *bp = Buffer::coerce_to_buffer (buffer);
+  xinput_strstream in ((const char *)data, int (size));
+  encoding_input_stream_helper is (process_char_encoding (Qnil), in, 1);
+  Char_output_string_stream text;
+  int c;
+  while ((c = is->get ()) != xstream::eof)
+    if (c != '\r')
+      text.put (c);
+  text.flush (1);
+  if (!text.length ())
+    return;
+
+  lisp lstring = text.make_string ();
+  protect_gc gcpro (lstring);
+  Point point;
+  bp->set_point (point, bp->b_contents.p2);
+  bp->check_read_only ();
+  bp->insert_chars (point, xstring_contents (lstring), xstring_length (lstring));
+}
+
 lisp
 Fbuffer_process (lisp buffer)
 {

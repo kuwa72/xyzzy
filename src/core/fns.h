@@ -132,6 +132,7 @@ void process_gc_mark (void (*)(lisp));
 
 /* process-lisp.cc (core) */
 void process_io_encoding (lisp &, lisp &, lisp);
+void call_process_insert_output (lisp, const u_char *, size_t);
 
 /* **`process_eol_code' はフロントエンドの seam。** 既定の改行コードが
    プラットフォームで違うだけの関数で、Win32 は `eol_crlf'、POSIX は `eol_lf'

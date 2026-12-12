@@ -1,0 +1,1 @@
+PHP Parse error:  syntax error, unexpected token "}" in @FILE@ on line 4

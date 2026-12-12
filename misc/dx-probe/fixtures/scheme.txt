@@ -1,0 +1,2 @@
+Exception: variable undefined-name is not bound
+at line 5, char 8 of @FILE@
