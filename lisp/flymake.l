@@ -57,7 +57,7 @@
 (defvar *flymake-alist*
   '((c-mode            :command "gcc -fsyntax-only -Wall \"~A\"")
     (c++-mode          :command "g++ -fsyntax-only -Wall -std=c++17 \"~A\"")
-    (python-mode       :command "python -m pyflakes \"~A\"")
+    (python-mode       :command "python -m pyflakes \"~A\"" :format (:pyflakes))
     (shell-script-mode :command "shellcheck -f gcc \"~A\"")
     (ruby-mode         :command "ruby -w -c \"~A\"" :format (:plain))
     (perl-mode         :command "perl -c \"~A\"" :format (:perl)))
@@ -79,7 +79,7 @@ Lisp モードを入れていないのは、xyzzy 自身の `byte-compile-file' 
 
 (defvar *flymake-format-alist*
   (list
-   ;; gcc / clang / shellcheck -f gcc / pyflakes:
+   ;; gcc / clang / shellcheck -f gcc:
    ;;   file:行:桁: severity: 本文
    ;; 桁が無い形 (file:行: severity: 本文) も同じ 1 本で読めるように、
    ;; 桁の括りを丸ごと省略可能にしてある。
@@ -87,6 +87,15 @@ Lisp モードを入れていないのは、xyzzy 自身の `byte-compile-file' 
 	 (compile-regexp
 	  "^[^:\n]*:\\([0-9]+\\)\\(:\\([0-9]+\\)\\)?:[ \t]*\\([a-zA-Z][a-zA-Z ]*\\)[ \t]*:[ \t]*\\(.*\\)$")
 	 1 3 4 5)
+   ;; pyflakes: file.py:行:桁: [F401 ]本文
+   ;; gcc 系と違って種別のあとの `:' が無い。コードは診断の本文に残し、
+   ;; 種別は nil (error 扱い) にする。ファイル名は診断位置に使わないので、
+   ;; Windows のドライブレターを含んでもよいよう greedy に読む。
+   ;; コード (F401 など) は出す版と出さない版があるので有無を問わない。
+   (list :pyflakes
+	 (compile-regexp
+	  "^.+:\\([0-9]+\\):\\([0-9]+\\):[ \t]*\\(.*\\)$")
+	 1 2 nil 3)
    ;; perl -c: 本文 at file line 行.
    (list :perl
 	 (compile-regexp "^\\(.*\\) at [^ \n]+ line \\([0-9]+\\)")
