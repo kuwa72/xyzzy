@@ -71,17 +71,21 @@
 ;;; ように直されたら、このテストが赤くなって教えてくれる (そのときは
 ;;; 期待を直す)。
 
-;;; clojure も拾えないが、理由が違う: `(file.clj:6:14)' 形式の regexp は
-;;; ファイル名に `:' を許さないので、ドライブレター付きの絶対パス
-;;; (Z:/... C:/...) が乗らない。**Windows では clojure のエラージャンプが
-;;; 事実上動かない** という実測。UNC パス (wsl コンテキスト) なら colon が
-;;; 無いので通るはずで、これはコンテキスト差のある capability の例になる。
+;;; clojure はパスに依存する: `(file.clj:6:14)' 形式の regexp はファイル名に
+;;; `:' を許さないので、ドライブレター付きの絶対パス (Z:/... C:/...) は
+;;; 乗らないが、colon を含まないパス (linux ネイティブの /...、UNC パス)
+;;; には普通に乗って着地する。**Windows のドライブレターパスでは clojure の
+;;; エラージャンプが事実上動かない** という実測で、これはコンテキスト差の
+;;; ある capability の例になる。だから期待はプラットフォームではなく
+;;; **パスが colon を含むか**で決める: これはプラットフォーム依存を
+;;; テーブルに写すのではなく、regexp の性質そのものを固定する形で、
+;;; linux native の CI (パスに colon が無い) では clojure は pass が正しい。
 
 (defparameter *dx-error-jump-expectations*
   '((java       . pass)
     (kotlin     . pass)
     (scheme     . pass)
-    (clojure    . no-parse) ; Windows パスは colon で regexp に乗らない (下のコメント参照)
+    (clojure    . depends-on-colon) ; パスに colon があれば no-parse、無ければ pass
     (rust       . pass)
     (typescript . pass)
     (php        . no-parse)   ; "in file on line N" は今のパーサに無い形式
@@ -89,30 +93,32 @@
     (python     . pass)))
 
 (deftest dx-error-jump-landing ()
-  "フィクスチャ出力からの着地が言語ごとの期待と一致する"
-  (mapcar
-   #'(lambda (cell)
-       (let* ((lang (car cell))
-	      (spec (dx-test-spec lang))
-	      (src (dx-join (dx-test-samples-root)
-			    (getf (cdr spec) :subdir)
-			    (getf (cdr spec) :srcfile)))
-	      (text (dx-fixture-text spec src))
-	      (landing (and text (dx-parse-error-text text))))
-	 (cons lang
-	       (cond ((null landing) 'no-parse)
-		     ((eql (cadr landing) (getf (cdr spec) :expect-line)) 'pass)
-		     (t 'wrong-line)))))
-   *dx-error-jump-expectations*)
-  => ((java . pass)
-      (kotlin . pass)
-      (scheme . pass)
-      (clojure . no-parse)
-      (rust . pass)
-      (typescript . pass)
-      (php . no-parse)
-      (ruby . pass)
-      (python . pass)))
+  "フィクスチャ出力からの着地が言語ごとの期待と一致する。
+戻り値は (lang 実測 期待) の不一致リストで、空なら全件一致。
+depends-on-colon の言語は、実際のサンプルパスに colon があるかで期待を決める
+(clojure の regexp がファイル名に `:' を許さないため — 上のコメント参照)。"
+  (remove nil
+	  (mapcar
+	   #'(lambda (cell)
+	       (let* ((lang (car cell))
+		      (spec (dx-test-spec lang))
+		      (src (dx-join (dx-test-samples-root)
+				    (getf (cdr spec) :subdir)
+				    (getf (cdr spec) :srcfile)))
+		      (text (dx-fixture-text spec src))
+		      (landing (and text (dx-parse-error-text text))))
+		 (let ((actual (cond ((null landing) 'no-parse)
+				     ((eql (cadr landing) (getf (cdr spec) :expect-line)) 'pass)
+				     (t 'wrong-line)))
+		       (expected (if (eq (cdr cell) 'depends-on-colon)
+				     (if (string-match ":" (dx-file src))
+					 'no-parse
+				       'pass)
+				   (cdr cell))))
+		   (unless (eq actual expected)
+		     (list lang actual expected)))))
+	   *dx-error-jump-expectations*))
+  => nil)
 
 ;;; ------------------------------------------------------------------
 ;;; 小道具の単体
