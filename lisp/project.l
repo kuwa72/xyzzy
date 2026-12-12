@@ -33,7 +33,11 @@
 	  project-parse-build-config
 	  project-read-build-config
 	  project-apply-build-config
-	  project-default-build-command))
+	  project-default-build-command
+	  *compile-command*
+	  *project-build-command-markers*
+	  project-detect-build-command
+	  project-setup-compile-command))
 
 (defvar *project-root-markers*
   '(".git" ".project" "CMakeLists.txt" "package.json" "Cargo.toml"
@@ -457,8 +461,91 @@ project-parse-build-config する。ファイルが無ければ nil。"
       (set (car cell) (cdr cell)))
     config))
 
+;;; ------------------------------------------------------------------
+;;; ビルドコマンドの既定値 (issue #449)
+;;;
+;;; どの言語モードも *compile-command* を立てておらず、build が全部
+;;; "make" に倒れて 0/10 言語で失敗していた。モードがプロジェクト
+;;; マーカ (Cargo.toml / pom.xml / package.json / pyproject.toml)
+;;; からコマンドを検出し、見つからなければ単一ファイル向けのコマンドに
+;;; 倒れるようにする。
+
+(defvar *compile-command* nil
+  "`build' / `wsl-compile' の既定コマンド。
+モードがバッファローカルに立てる。ユーザーは .xyzzy のグローバル代入、
+モードフック、またはプロジェクトの .xyzzy.d/build.l (こちらが最優先)
+で上書きできる。")
+
+(defvar *project-build-command-markers*
+  '(;; 手書きの Makefile は deliberate なエントリポイントなので最優先。
+    ;; Makefile が無いから make に倒れて失敗するのが元の問題なのに、
+    ;; それを検出で潰してはいけない。
+    ("Makefile" . "make")
+    ("makefile" . "make")
+    ("Cargo.toml" . "cargo build")
+    ("pom.xml" . "mvn compile")
+    ("build.gradle" . "gradle build")
+    ("build.gradle.kts" . "gradle build")
+    ("package.json" . "npm run build")
+    ("pyproject.toml" . "python -m pytest")
+    ("go.mod" . "go build ./..."))
+  "ディレクトリごとにこの順で探すビルドマーカとコマンドの alist。
+先にマッチしたものが勝つ。")
+
+(defun project-detect-build-command (start)
+  "START (ファイルまたはディレクトリのパス) から親ディレクトリを遡り、
+*project-build-command-markers* に合致するビルドコマンドを返す。
+見つからなければ nil。
+
+*project-root-markers* (.git 等) を持つディレクトリに達したら、そこに
+ビルドマーカが無い場合それ以上遡らず nil を返す。プロジェクトの外の
+偶然マーカを持つディレクトリまで登って、関係ないビルドコマンドを
+拾わないため。"
+  (let* ((tn (and start (ignore-errors (truename start))))
+	 (dir (cond ((null tn) nil)
+		    ((file-directory-p tn)
+		     (concat (remove-trail-slash (namestring tn)) "/"))
+		    (t
+		     (directory-namestring tn)))))
+    (while (and dir (stringp dir) (not (string= dir "")))
+      (dolist (m *project-build-command-markers*)
+	(when (file-exist-p (merge-pathnames (car m) dir))
+	  (return-from project-detect-build-command (cdr m))))
+      (when (dolist (m *project-root-markers* nil)
+	      (when (file-exist-p (merge-pathnames m dir))
+		(return t)))
+	(return nil))
+      (let ((parent (parent-directory dir)))
+	(if parent
+	    (setq dir parent)
+	  (return nil))))
+    nil))
+
+(defun project-setup-compile-command (fallback-template)
+  "メジャーモード開始時にバッファローカルの *compile-command* を立てる。
+プロジェクトマーカから検出できればそれを、なければ
+FALLBACK-TEMPLATE 中の \"@FILE@\" をバッファのファイル名 (basename)
+に置き換えたものにする。バッファにファイルが無く検出もできなければ
+何もしない。
+
+shortcut: @FILE@ はクォートしない。スペースを含むパスではコマンドが
+壊れるので、そういうプロジェクトでは .xyzzy.d/build.l に書くこと。"
+  (make-local-variable '*compile-command*)
+  (let* ((file (get-buffer-file-name))
+	 (detected (project-detect-build-command
+		    (or file (default-directory)))))
+    (cond (detected
+	   (setq *compile-command* detected))
+	  ((and file fallback-template)
+	   (setq *compile-command*
+		 (substitute-string fallback-template "@FILE@"
+				    (file-namestring file)))))))
+
 (defun project-default-build-command (&optional dir)
-  "`build' の既定値。build.l > *compile-command* > \"make\" の順。"
+  "`build' の既定値。
+build.l > *compile-command* > プロジェクトマーカ検出 > \"make\" の順。"
   (or (cdr (assoc '*compile-command* (project-read-build-config dir)))
       (and (boundp '*compile-command*) *compile-command*)
+      (project-detect-build-command
+       (or dir (get-buffer-file-name) (default-directory)))
       "make"))

@@ -17,6 +17,31 @@ xyzzy リリースノート
 
 ### 開発者向け
 
+  * `build` / `wsl-compile` がどの言語でも `make` に倒れていたのを、
+    言語モードとプロジェクト認識から意味のある既定値が出るようにした
+    (issue #449)。java-mode・python-mode・rust-mode・javascript-mode・
+    typescript-mode・lisp-mode は、モード開始時にバッファローカルの
+    `*compile-command*` を立てる。値はまずプロジェクトマーカから決める:
+    `Cargo.toml` なら `cargo build`、`pom.xml` なら `mvn compile`、
+    `package.json` なら `npm run build`、`pyproject.toml` なら
+    `python -m pytest`、`Makefile` があれば (他のマーカに優先して)
+    `make`。どれも無ければモードごとの単一ファイル向けコマンドに倒れる
+    (`rustc <file>`、`javac <file>`、`python -m py_compile <file>`、
+    `node --check <file>`、`tsc --noEmit <file>`、
+    `xyzzy-batch -q -load <file>`)。Emacs の `compile-command` は一律
+    `make -k` でプロジェクトごとの調整はユーザーの仕事だったが、
+    マーカは `project.l` がプロジェクトルート検出のために既に持っている
+    知識なので、それをそのままビルドコマンドの推定に使う方が
+    「開いてすぐビルドが動く」に近い。マーカ検出はプロジェクトルート
+    (`.git` 等) の外には出ないので、関係ない親ディレクトリのマーカを
+    拾うことはない。モードを持たない言語でも、モードが
+    `*compile-command*` を立てなければ `project-default-build-command`
+    が同じ検出を起動時に行う (kotlin の gradle プロジェクト等)。
+    従来どおり `.xyzzy.d/build.l` が最優先で、ユーザーが
+    `*compile-command*` を自分で立てた場合も検出より優先される。
+    kotlin・clojure・scheme・ruby・php のようにモード自体が無い言語は
+    対象外。
+
   * 言語開発体験の実測プローブ `misc/dx-probe.l` と実機ランナー
     `tools/dx-probe-run.sh` を追加した。10 言語 (java, kotlin, scheme,
     lisp, clojure, rust, typescript, php, ruby, python) のサンプル

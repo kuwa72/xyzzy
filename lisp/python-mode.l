@@ -8,6 +8,7 @@
 (in-package "editor")
 
 (require "re-kwd")
+(require "project")
 
 (export '(*python-mode-hook* *python-mode-map* python-mode
           *python-keyword-file* *python-indent-level*))
@@ -195,6 +196,7 @@
   (make-local-variable 'comment-end)
   (setq comment-end "")
   (make-local-variable '*python-indent-level*)
+  (project-setup-compile-command "python -m py_compile @FILE@")
   (run-hooks '*python-mode-hook*))
 
 

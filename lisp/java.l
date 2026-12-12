@@ -6,6 +6,7 @@
 (provide "java")
 
 (in-package "editor")
+(require "project")
 
 (export '(java-mode *java-keyword-file* *java-mode-hook*
 	  *java-mode-syntax-table* *java-mode-map*
@@ -111,4 +112,5 @@
   (setq comment-indent-function 'c-comment-indent)
   (when *java-comment-column*
     (setq comment-column *java-comment-column*))
+  (project-setup-compile-command "javac @FILE@")
   (run-hooks '*java-mode-hook*))

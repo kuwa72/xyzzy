@@ -13,6 +13,7 @@
 
 (require "cc-mode")
 (require "re-kwd")
+(require "project")
 
 (export '(*rust-mode-hook* *rust-mode-map* rust-mode
 	  rust-indent-level *rust-indent-tabs-mode*))
@@ -129,4 +130,5 @@
   (setq comment-start "// ")
   (setq comment-end "")
   (setq comment-start-skip "/\\(\\*+\\|/\\)[ \t]*")
+  (project-setup-compile-command "rustc @FILE@")
   (run-hooks '*rust-mode-hook*))
