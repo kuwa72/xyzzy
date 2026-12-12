@@ -5,7 +5,6 @@
 ;;; ここで守るのはハーネスロジックそのもの:
 ;;;   - 言語テーブルとサンプル/フィクスチャの整合
 ;;;   - フィクスチャのコンパイラ出力が errors.l のパーサで正しい行に着地する
-;;;     (php のように着地しないものは、そのことを固定する)
 
 (defparameter *dx-probe-file* "misc/dx-probe.l")
 
@@ -65,38 +64,26 @@
 ;;; ------------------------------------------------------------------
 ;;; error-jump: フィクスチャをパーサに通した着地点
 ;;;
-;;; 期待値は言語ごとに違う。php の「Parse error: ... in file on line N」は
-;;; 現在の *error-regexp-list* では拾えない — それがこの probe で見つけた
-;;; 実測なので、拾えないことをテストとして固定する。パーサが php を拾う
-;;; ように直されたら、このテストが赤くなって教えてくれる (そのときは
-;;; 期待を直す)。
-
-;;; clojure はパスに依存する: `(file.clj:6:14)' 形式の regexp はファイル名に
-;;; `:' を許さないので、ドライブレター付きの絶対パス (Z:/... C:/...) は
-;;; 乗らないが、colon を含まないパス (linux ネイティブの /...、UNC パス)
-;;; には普通に乗って着地する。**Windows のドライブレターパスでは clojure の
-;;; エラージャンプが事実上動かない** という実測で、これはコンテキスト差の
-;;; ある capability の例になる。だから期待はプラットフォームではなく
-;;; **パスが colon を含むか**で決める: これはプラットフォーム依存を
-;;; テーブルに写すのではなく、regexp の性質そのものを固定する形で、
-;;; linux native の CI (パスに colon が無い) では clojure は pass が正しい。
+;;; 期待はすべて pass。着地しない、または違う行に着地するならパーサの
+;;; 退行なので赤くする。clojure は以前ドライブレター付きパスを拾えなかったが、
+;;; #450 でドライブレターだけ許す regexp になったので、colon の有無で期待を
+;;; 分ける必要はない (両方の形は errors-tests.l の error-format-clojure-*
+;;; でも固定している)。
 
 (defparameter *dx-error-jump-expectations*
   '((java       . pass)
     (kotlin     . pass)
     (scheme     . pass)
-    (clojure    . depends-on-colon) ; パスに colon があれば no-parse、無ければ pass
+    (clojure    . pass)
     (rust       . pass)
     (typescript . pass)
-    (php        . no-parse)   ; "in file on line N" は今のパーサに無い形式
+    (php        . pass)
     (ruby       . pass)
     (python     . pass)))
 
 (deftest dx-error-jump-landing ()
   "フィクスチャ出力からの着地が言語ごとの期待と一致する。
-戻り値は (lang 実測 期待) の不一致リストで、空なら全件一致。
-depends-on-colon の言語は、実際のサンプルパスに colon があるかで期待を決める
-(clojure の regexp がファイル名に `:' を許さないため — 上のコメント参照)。"
+戻り値は (lang 実測 期待) の不一致リストで、空なら全件一致。"
   (remove nil
 	  (mapcar
 	   #'(lambda (cell)
@@ -109,14 +96,9 @@ depends-on-colon の言語は、実際のサンプルパスに colon がある�
 		      (landing (and text (dx-parse-error-text text))))
 		 (let ((actual (cond ((null landing) 'no-parse)
 				     ((eql (cadr landing) (getf (cdr spec) :expect-line)) 'pass)
-				     (t 'wrong-line)))
-		       (expected (if (eq (cdr cell) 'depends-on-colon)
-				     (if (string-match ":" (dx-file src))
-					 'no-parse
-				       'pass)
-				   (cdr cell))))
-		   (unless (eq actual expected)
-		     (list lang actual expected)))))
+				     (t 'wrong-line))))
+		   (unless (eq actual (cdr cell))
+		     (list lang actual (cdr cell))))))
 	   *dx-error-jump-expectations*))
   => nil)
 
