@@ -1,0 +1,2 @@
+Syntax error compiling at (@FILE@:6:14).
+Unable to resolve symbol: undefined-name in this context
