@@ -55,6 +55,34 @@ xyzzy リリースノート
     示せた。再現方法は `docs/dev/dx-probe.md`。
     Wine/CI で動く部分は `unittest/dx-probe-tests.l` に固定した。
 
+### LSP
+
+  * LSP の 3 つの欠陥を直した (Issue #451、いずれも typescript での
+    実地検証で見つかった)。
+
+    - `typescript-mode` に言語サーバーが登録されていなかった。
+      `*lsp-default-servers*` は `javascript-mode` だけを
+      typescript-language-server に対応付けていたので、`.ts` / `.tsx` を
+      開いても「サーバーが設定されていない」と言われていた。
+      languageId の対応表には typescript-mode があったので、登録の
+      片方だけが抜けていた。
+    - サーバーから返る URI の percent-encoding をデコードしていなかった。
+      typescript-language-server は `file:///z%3A/...` のように
+      ドライブレターのコロンまでエンコードして返すので、デコードしないと
+      `[a-zA-Z]:' の判定をすり抜けて Linux パス扱いされ、
+      `\\wsl.localhost\...\z%3A\...' という壊れたパスへ化け、
+      定義ジャンプが開けなかった。受信側は `%XX' の連なりを UTF-8 として
+      デコードし (`%' 単体や不正な並びはそのまま残す)、送信側もスペースや
+      非 ASCII を percent-encode するようにした。エンコードを含まない
+      素のパスは今までどおり何も変換されない。
+    - `lsp-connect' がルートを `default-directory' 固定で決めていたのを、
+      `project.l' のルートマーカー (`.git' / `package.json' /
+      `Cargo.toml' など) から解決するようにした。カレントディレクトリと
+      バッファの位置が違うと、サーバーはプロジェクトの外を rootUri にして
+      起動し、シンボル解決も診断も効かなかった。ルートが違えば別
+      プロジェクトなので、起動済みクライアントの再利用もコマンドだけで
+      なくルートで照合する。
+
 ### WSL
 
   * Windows 版パッケージに `xyzzy-wsl` を同梱し、WSL 側で

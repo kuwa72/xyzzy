@@ -275,6 +275,96 @@ wsl.exe 越しに確かめに行かないこと。"
   => t)
 
 ;;; ------------------------------------------------------------------
+;;; 6.5 typescript-mode のサーバー登録 (Issue #451)
+
+(deftest lsp-default-servers-typescript-test ()
+  "typescript-mode にも typescript-language-server が登録されている (Issue #451)"
+  (cdr (assoc "typescript-mode" *lsp-default-servers* :test #'string=))
+  => "typescript-language-server --stdio")
+
+;;; ------------------------------------------------------------------
+;;; 6.6 URI の percent デコード / エンコード (Issue #451)
+
+(deftest lsp-uri-to-path-percent-decode-test ()
+  "percent-encoded な URI をデコードする (typescript-language-server は z%3A 形式で返す)"
+  (list (lsp-uri-to-path "file:///z%3A/work/src/main.ts")
+        (lsp-uri-to-path "file:///C:/my%20project/test.c")
+        ;; エンコードを含まない素の URI は今までどおり素通しであること
+        (lsp-uri-to-path "file:///C:/project/test.c"))
+  => ("z:/work/src/main.ts" "C:/my project/test.c" "C:/project/test.c"))
+
+(deftest lsp-uri-to-path-percent-decode-utf8-test ()
+  "UTF-8 を percent-encode した URI は正しく非 ASCII 文字へ戻る"
+  (lsp-uri-to-path "file:///C:/%E3%81%82/test.c")
+  => "C:/あ/test.c")
+
+(deftest lsp-uri-to-path-invalid-percent-test ()
+  "% の後に 16 進 2 桁が続かないものはそのまま残す"
+  (lsp-uri-to-path "file:///C:/100%/test.c")
+  => "C:/100%/test.c")
+
+(deftest lsp-path-to-uri-percent-encode-test ()
+  "スペースや非 ASCII を含むパスは percent-encode して送る"
+  (list (lsp-path-to-uri "C:/my project/test.c")
+        (lsp-path-to-uri "C:/project/あ.ts")
+        ;; エンコード不要なパスは今までどおり
+        (lsp-path-to-uri "C:/project/test.c"))
+  => ("file:///C:/my%20project/test.c"
+      "file:///C:/project/%E3%81%82.ts"
+      "file:///C:/project/test.c"))
+
+(deftest lsp-uri-roundtrip-test ()
+  "path -> uri -> path で元に戻る"
+  (list (lsp-uri-to-path (lsp-path-to-uri "C:/my project/あ.ts"))
+        (lsp-uri-to-path (lsp-path-to-uri "C:/plain/test.c")))
+  => ("C:/my project/あ.ts" "C:/plain/test.c"))
+
+;;; ------------------------------------------------------------------
+;;; 6.7 プロジェクトルート解決 (Issue #451)
+
+(deftest lsp-project-root-uses-markers-test ()
+  "lsp-project-root は project.l のマーカー (package.json 等) からルートを解決する"
+  (require "project")
+  (let* ((root (concat (si:system-root) "unittest/data/lsp-root-fixture/"))
+         (sub (concat root "sub/")))
+    (unless (file-directory-p root) (create-directory root))
+    (unless (file-directory-p sub) (create-directory sub))
+    (with-open-file (s (merge-pathnames "package.json" root)
+                       :direction :output :if-exists :supersede)
+      (princ "{}" s))
+    (unwind-protect
+        (lsp-project-root (concat sub "main.ts"))
+      (delete-file (merge-pathnames "package.json" root) :if-does-not-exist :skip)
+      (delete-directory sub :if-does-not-exist :skip)
+      (delete-directory root :if-does-not-exist :skip)))
+  => non-nil)
+
+(deftest lsp-project-root-marker-is-found-test ()
+  "lsp-project-root が返すのは package.json のあるディレクトリで、サブディレクトリではない"
+  (require "project")
+  (let* ((root (concat (si:system-root) "unittest/data/lsp-root-fixture/"))
+         (sub (concat root "sub/")))
+    (unless (file-directory-p root) (create-directory root))
+    (unless (file-directory-p sub) (create-directory sub))
+    (with-open-file (s (merge-pathnames "package.json" root)
+                       :direction :output :if-exists :supersede)
+      (princ "{}" s))
+    (unwind-protect
+        (let ((found (lsp-project-root (concat sub "main.ts"))))
+          (file-exist-p (merge-pathnames "package.json" found)))
+      (delete-file (merge-pathnames "package.json" root) :if-does-not-exist :skip)
+      (delete-directory sub :if-does-not-exist :skip)
+      (delete-directory root :if-does-not-exist :skip)))
+  => non-nil)
+
+(deftest lsp-project-root-no-marker-test ()
+  "マーカーが見つからなければ nil (呼び出し側が default-directory へ倒す)"
+  (require "project")
+  (let ((*project-root-markers* nil))
+    (null (lsp-project-root "C:/nowhere/main.ts")))
+  => t)
+
+;;; ------------------------------------------------------------------
 ;;; 7. lsp-mode トグル (prefix-numeric-value 未定義の回帰)
 
 (deftest lsp-mode-toggle-test ()
