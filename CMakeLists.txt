@@ -35,11 +35,50 @@ else()
     set(XYZZY_LISP_DIR "lisp")
 endif()
 
+# Source and generated directories
+set(SRC_DIR ${CMAKE_SOURCE_DIR}/src)
+set(CORE_DIR ${CMAKE_SOURCE_DIR}/src/core)
+set(WIN32_DIR ${CMAKE_SOURCE_DIR}/src/frontend/win32)
+
+# **Generated files go into the build tree, not the source tree.**
+# They used to land in src/core/gen/ (in the source tree), but every
+# architecture's build wrote to that one directory -- and the source tree is
+# a single bind-mounted directory shared by every `tools/x` container.  Two
+# concurrent builds for different architectures then truncated and rewrote
+# the same files with shell redirection while the other build was compiling
+# against them, and one side broke with errors like "Qt was not declared"
+# (issue #443).  ${CMAKE_BINARY_DIR} is per-architecture, so builds no longer
+# share a single byte of generated output.
+#
+# The exception is a target that cannot run its own code generators (ARM64:
+# Wine on an x86 host cannot start an ARM64 PE).  That build cannot write the
+# files at all, so it reads the pre-generated seed in src/core/gen/ -- which
+# is arch-independent text -- copied there by tools/arm-prep.sh.  Reading it
+# is race-free because nothing writes it during a build.
+if(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
+    set(XYZZY_RUN_CODEGEN OFF)
+    set(GEN_DIR ${CMAKE_SOURCE_DIR}/src/core/gen)
+else()
+    set(XYZZY_RUN_CODEGEN ON)
+    set(GEN_DIR ${CMAKE_BINARY_DIR}/gen)
+endif()
+# Include root for the one `#include "gen/symtable-ed.cc"` left in the tree
+# (src/frontend/win32/symtable-ed.cc -- it cannot use the plain name because
+# that resolves to the includer itself).  Resolution needs a directory whose
+# gen/ subdirectory holds the generated files: the build tree when the build
+# runs the generators, src/core for a target reading the pre-generated seed.
+if(XYZZY_RUN_CODEGEN)
+    set(GEN_INCROOT ${CMAKE_BINARY_DIR})
+else()
+    set(GEN_INCROOT ${CORE_DIR})
+endif()
+file(MAKE_DIRECTORY ${GEN_DIR})
+
 # ============================================================
 # Version description from git
 # ============================================================
 # The version string that the title bar and the About dialog show comes from
-# `git describe`, written into src/core/gen/version-describe.h by
+# `git describe`, written into gen/version-describe.h (in the build tree) by
 # cmake/git-describe.cmake.  **That script runs on every build**, not only at
 # configure time: the commit changes far more often than this file does, and a
 # stale hash in the title bar is worse than no hash -- it names a build you are
@@ -47,6 +86,7 @@ endif()
 # Run once now so the header exists for the very first configure.
 execute_process(
     COMMAND ${CMAKE_COMMAND} -DXYZZY_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DXYZZY_GEN_DIR=${GEN_DIR}
             -P ${CMAKE_SOURCE_DIR}/cmake/git-describe.cmake)
 
 # Declaring the header as an OUTPUT is what makes the build graph correct:
@@ -66,14 +106,15 @@ foreach(f HEAD index)
     endif()
 endforeach()
 add_custom_command(
-    OUTPUT ${CMAKE_SOURCE_DIR}/src/core/gen/version-describe.h
+    OUTPUT ${GEN_DIR}/version-describe.h
     COMMAND ${CMAKE_COMMAND} -DXYZZY_SOURCE_DIR=${CMAKE_SOURCE_DIR}
+            -DXYZZY_GEN_DIR=${GEN_DIR}
             -P ${CMAKE_SOURCE_DIR}/cmake/git-describe.cmake
     DEPENDS ${GIT_DESCRIBE_DEPS} ${CMAKE_SOURCE_DIR}/cmake/git-describe.cmake
     COMMENT "Updating version-describe.h from git describe"
     VERBATIM)
 add_custom_target(xyzzy-version-describe
-    DEPENDS ${CMAKE_SOURCE_DIR}/src/core/gen/version-describe.h)
+    DEPENDS ${GEN_DIR}/version-describe.h)
 
 # Generate version.h from template (single source of truth: PROJECT_VERSION)
 #
@@ -88,7 +129,7 @@ if(NOT DEFINED PROJECT_VERSION_PATCH OR PROJECT_VERSION_PATCH STREQUAL "")
 endif()
 configure_file(
     ${CMAKE_SOURCE_DIR}/src/core/version.h.in
-    ${CMAKE_SOURCE_DIR}/src/core/gen/version.h
+    ${GEN_DIR}/version.h
     @ONLY
 )
 
@@ -400,13 +441,6 @@ if(NOT WIN32)
     endif()
 endif()
 
-# Source and generated directories
-set(SRC_DIR ${CMAKE_SOURCE_DIR}/src)
-set(CORE_DIR ${CMAKE_SOURCE_DIR}/src/core)
-set(WIN32_DIR ${CMAKE_SOURCE_DIR}/src/frontend/win32)
-set(GEN_DIR ${CMAKE_SOURCE_DIR}/src/core/gen)
-file(MAKE_DIRECTORY ${GEN_DIR})
-
 # The code generators (gen-src1, gen-src2) are built for the target, so when the
 # target is not the host they cannot be executed directly.  Cross toolchains set
 # CMAKE_CROSSCOMPILING_EMULATOR (cmake/mingw-*.cmake point it at Wine); CMake
@@ -417,18 +451,6 @@ if(CMAKE_CROSSCOMPILING AND CMAKE_CROSSCOMPILING_EMULATOR)
     set(GEN_LAUNCHER ${CMAKE_CROSSCOMPILING_EMULATOR})
 else()
     set(GEN_LAUNCHER)
-endif()
-
-# Cross compiling with no emulator at all means the generators cannot be run in
-# any way.  That is the ARM64 case: Wine on an x86 host executes x86 machine
-# code, so an ARM64 PE cannot be started.  Their output is plain tables and
-# declarations, identical for every architecture, and it lands in the source
-# tree (src/core/gen/), so a build that can run them leaves it behind for this
-# one to use -- tools/x arm-prep does exactly that.
-if(CMAKE_CROSSCOMPILING AND NOT CMAKE_CROSSCOMPILING_EMULATOR)
-    set(XYZZY_RUN_CODEGEN OFF)
-else()
-    set(XYZZY_RUN_CODEGEN ON)
 endif()
 
 # Common defines
@@ -485,7 +507,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
         -Wno-shift-negative-value
     )
     if(WIN32)
-        set(CMAKE_RC_FLAGS "--codepage=65001 -I${CMAKE_SOURCE_DIR}/src/core -I${CMAKE_SOURCE_DIR}/src/core/gen")
+        set(CMAKE_RC_FLAGS "--codepage=65001 -I${CMAKE_SOURCE_DIR}/src/core -I${GEN_DIR}")
         # No counterpart to the MSVC /Gz below, deliberately: Clang's
         # -fdefault-calling-conv=stdcall reaches into libc++ as well, where
         # unique_ptr deleters are handed the CRT's __cdecl free and stop
@@ -541,13 +563,12 @@ else()
         # windres defaults to the host code page and would mis-read the UTF-8
         # sources; it also needs the include path the headers are found through,
         # the same way the Clang branch above sets it up.
-        set(CMAKE_RC_FLAGS "--codepage=65001 -I${CMAKE_SOURCE_DIR}/src/core -I${CMAKE_SOURCE_DIR}/src/core/gen")
+        set(CMAKE_RC_FLAGS "--codepage=65001 -I${CMAKE_SOURCE_DIR}/src/core -I${GEN_DIR}")
     endif()
 endif()
 
 # ============================================================
 # gen-src1/gen-src2: Code generators
-# On non-Win32, pre-generated files in src/core/gen/ are used directly.
 # ============================================================
 if(WIN32)
 
@@ -1127,9 +1148,9 @@ set(XYZZY_LINK_LIBS
 add_executable(xyzzy WIN32 ${WIN32_SOURCES})
 target_compile_definitions(xyzzy PRIVATE UNICODE _UNICODE DSFMT_MEXP=19937)
 if(MSVC)
-    target_include_directories(xyzzy PRIVATE ${CORE_DIR} ${WIN32_DIR} ${WIN32_DIR}/privctrl ${GEN_DIR})
+    target_include_directories(xyzzy PRIVATE ${GEN_INCROOT} ${CORE_DIR} ${WIN32_DIR} ${WIN32_DIR}/privctrl ${GEN_DIR})
 else()
-    target_compile_options(xyzzy PRIVATE "SHELL:-iquote ${CORE_DIR}" "SHELL:-iquote ${WIN32_DIR}" "SHELL:-iquote ${WIN32_DIR}/privctrl" "SHELL:-iquote ${GEN_DIR}")
+    target_compile_options(xyzzy PRIVATE "SHELL:-iquote ${GEN_INCROOT}" "SHELL:-iquote ${CORE_DIR}" "SHELL:-iquote ${WIN32_DIR}" "SHELL:-iquote ${WIN32_DIR}/privctrl" "SHELL:-iquote ${GEN_DIR}")
 endif()
 target_include_directories(xyzzy PRIVATE ${ZLIB_INCLUDE_DIRS})
 target_link_libraries(xyzzy PRIVATE ${XYZZY_LINK_LIBS})
@@ -1162,9 +1183,9 @@ endif()
 add_executable(xyzzy-batch ${WIN32_SOURCES} ${WIN32_DIR}/batch-main.cc)
 target_compile_definitions(xyzzy-batch PRIVATE UNICODE _UNICODE DSFMT_MEXP=19937)
 if(MSVC)
-    target_include_directories(xyzzy-batch PRIVATE ${CORE_DIR} ${WIN32_DIR} ${WIN32_DIR}/privctrl ${GEN_DIR})
+    target_include_directories(xyzzy-batch PRIVATE ${GEN_INCROOT} ${CORE_DIR} ${WIN32_DIR} ${WIN32_DIR}/privctrl ${GEN_DIR})
 else()
-    target_compile_options(xyzzy-batch PRIVATE "SHELL:-iquote ${CORE_DIR}" "SHELL:-iquote ${WIN32_DIR}" "SHELL:-iquote ${WIN32_DIR}/privctrl" "SHELL:-iquote ${GEN_DIR}")
+    target_compile_options(xyzzy-batch PRIVATE "SHELL:-iquote ${GEN_INCROOT}" "SHELL:-iquote ${CORE_DIR}" "SHELL:-iquote ${WIN32_DIR}" "SHELL:-iquote ${WIN32_DIR}/privctrl" "SHELL:-iquote ${GEN_DIR}")
 endif()
 target_include_directories(xyzzy-batch PRIVATE ${ZLIB_INCLUDE_DIRS})
 target_link_libraries(xyzzy-batch PRIVATE ${XYZZY_LINK_LIBS})

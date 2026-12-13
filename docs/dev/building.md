@@ -104,7 +104,8 @@ xyzzy 0.6.0-36-ga34f898a-dirty (Clang/x64)     <- さらに未コミットの変
 ```
 
 出しているのは `git describe --tags --dirty` で、`cmake/git-describe.cmake`
-が `src/core/gen/version-describe.h` に書き込みます。**このスクリプトは
+が `version-describe.h` に書き込みます (出力先はビルドツリー側の
+`_build/<arch>/gen/`。issue #443 でソースツリーから移しました)。**このスクリプトは
 ビルドごとに走ります**: コミットは CMakeLists.txt よりずっと頻繁に動くので、
 configure 時に captured した値では古くなり、**古いハッシュは無いより悪い**
 (走っていないビルドの名前を名乗る) からです。内容が変わったときだけ書き直すので、

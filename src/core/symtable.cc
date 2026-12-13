@@ -3,4 +3,4 @@
 #include "ed.h"
 #include "symtable.h"
 
-#include "gen/symtable-core.cc"
+#include "symtable-core.cc"

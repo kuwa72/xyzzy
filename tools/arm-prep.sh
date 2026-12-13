@@ -21,5 +21,13 @@ cmake -S "$root" -B "$build" -G Ninja \
 
 cmake --build "$build" --target gen-src1-run gen-src2-run
 
+# Since issue #443 the generators write into the build tree (per-architecture,
+# so concurrent builds cannot collide), so the seed for aarch64 is copied into
+# the source tree here.  The files are arch-independent text; the aarch64
+# build only reads them.
+seed=$root/src/core/gen
+mkdir -p "$seed"
+cp -f "$build"/gen/* "$seed"/
+
 echo "arm-prep: src/core/gen/ now holds:"
-ls -l "$root/src/core/gen"
+ls -l "$seed"
