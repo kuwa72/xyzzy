@@ -62,6 +62,24 @@ t.c: In function 'main':
 t.c:4:1: error: real one")
   => ((4 1 :error "real one")))
 
+;; pyflakes は gcc と違って種別のあとに `:' を置かず、
+;; `file.py:1:1: F401 message' と出す。コード (F401) は本文へ残す:
+;; 種別欄へ入れてしまうと echo には error としか出ず、原因の検索に
+;; 必要な番号が消える。
+(deftest flymake-parses-pyflakes-output ()
+  (ed::flymake-parse-output
+   "file.py:1:1: F401 'os' imported but unused
+file.py:3:5: F841 local variable 'x' is assigned to but never used
+file.py:4:1: 'sys' imported but unused"
+   '(:pyflakes))
+  => ((1 1 :error "F401 'os' imported but unused")
+      (3 5 :error "F841 local variable 'x' is assigned to but never used")
+      (4 1 :error "'sys' imported but unused")))
+
+(deftest flymake-python-checker-selects-pyflakes-format ()
+  (getf (cdr (assoc 'python-mode ed::*flymake-alist*)) :format)
+  => (:pyflakes))
+
 ;; 種別の語の対応。
 ;;
 ;; **最後の 1 行が診断にならないのは正しい。** 種別として読むのは

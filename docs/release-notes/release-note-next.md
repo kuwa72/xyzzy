@@ -62,6 +62,29 @@ xyzzy リリースノート
     (`wsl-implicit-shell-command-line`) でディスパッチする。
     従来の動作が欲しい場合は `*wsl-implicit-shell*` を `nil` にする。
 
+### エラー解析
+
+  * `next-error` が WSL の UNC パスと複数のツールの診断を開けない問題を
+    修正した。ファイル名の `/` 正規化が UNC の先頭 `//` まで 1 個に潰し、
+    実在する `//wsl.localhost/...` を存在しない `/wsl.localhost/...` へ
+    変えていたため、WSL コンテキストではどのエラーにも跳べなかった
+    (issue #448)。先頭の 2 個だけを保つようにし、kotlinc の出す
+    `file:` URI も開くパスへ戻す。あわせて WSL ログ翻訳が URI の中の
+    Linux パスを見落としていたのを修正し、`file://` を残したまま中身を
+    UNC へ変える。
+  * Maven の `[ERROR] Foo.java:[行,桁]`、kotlinc の
+    `e: file:///Foo.kt:行:桁`、PHP の `in file.php on line 行`、
+    clojure の `(C:/path/foo.clj:行:桁)` を `next-error` で読めるようにした
+    (issue #450)。clojure 形式はファイル名に `:` を許さなかったため、
+    Windows ドライブレター入りのパスが必ず読めなかった。桁はこれらの
+    形式にもあるが、compilation のエラージャンプは行番号しか保持しない
+    既存の構造なので、今回は行へ跳ぶ。
+  * flymake の python チェッカ (`python -m pyflakes`) が pyflakes の
+    `file.py:行:桁: F401 ...` 形式を読めず、常に診断なしになっていたのを
+    修正した (issue #450)。gcc 形式は種別の後にもう 1 つ `:` があることを
+    前提にしているので、pyflakes 専用の形式を登録して選ぶ。pyflakes の
+    コードは原因を調べるときに必要なので、診断本文から削らない。
+
 ### プロセス
 
   * `call-process` の `:output` / `:error` にバッファを渡せるようにした。

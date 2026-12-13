@@ -702,12 +702,28 @@ Linux パスは `wsl-translate-log-paths' で Windows パスに
   "WSL 上で git を実行するためのコマンドライン文字列を構築する。"
   (wsl-build-command-line (format nil "git ~A" git-args) distro wsl-dir))
 
+(defun wsl-file-uri-first-slash-pos-p (string pos)
+  "POS が `file:///path' の scheme 直後の / (1 個目) なら t を返す。"
+  (and (>= pos 5)
+       (< (+ pos 2) (length string))
+       (string-equal (subseq string (- pos 5) pos) "file:")
+       (eql (char string (1+ pos)) #\/)
+       (eql (char string (+ pos 2)) #\/)))
+
+(defun wsl-file-uri-path-pos-p (string pos)
+  "POS が `file:///path' のパス先頭 (3 個目の /) なら t を返す。"
+  (and (>= pos 7)
+       (string-equal (subseq string (- pos 7) pos) "file://")))
+
 (defun wsl-path-boundary-p (string pos)
   "POS の文字が絶対パスの開始位置として妥当なトークン境界かを返す。
 `/' が `C:/x' の `:' 直後や `src/foo.c' の途中に来るものをパス先頭と
-誤認すると、ログ中の Windows パスや相対パスまで壊れる (#402)。"
+誤認すると、ログ中の Windows パスや相対パスまで壊れる (#402)。
+`file:' URI だけは、中の絶対パスを翻訳しないと kotlinc の診断から
+開けないので例外的に境界とみなす (#450)。"
   (or (zerop pos)
-      (find (char string (1- pos)) " \t\n\r'\"(<>=|;&`")))
+      (find (char string (1- pos)) " \t\n\r'\"(<>=|;&`")
+      (wsl-file-uri-path-pos-p string pos)))
 
 (defun wsl-translate-log-paths (log-string &optional distro)
   "コンパイルログ内の Linux パス (/home/... や /mnt/c/... など) を Windows パスに変換する。"
@@ -728,9 +744,14 @@ Linux パスは `wsl-translate-log-paths' で Windows パスに
 				   (subseq log-string start m-start)
 				   win-path))
 	      (setq start m-end))
-	  ;; 境界でなければそのマッチは素通しする
-	  (setq result (concat result (subseq log-string start m-end))
-		start m-end))))
+	  ;; 境界でなければそのマッチは素通しする。ただし file:///path では
+	  ;; 1・2 個目の / が URI の区切り、3 個目がパスの先頭なので、
+	  ;; 区切りの 2 個だけを確定して 3 個目から読み直す (#450)。
+	  (if (wsl-file-uri-first-slash-pos-p log-string m-start)
+	      (setq result (concat result (subseq log-string start (+ m-start 2)))
+		    start (+ m-start 2))
+	    (setq result (concat result (subseq log-string start m-end))
+		  start m-end)))))
     (concat result (subseq log-string start))))
 
 (defun compile-run (cmdline cwd target-dir distro buf-name header)
