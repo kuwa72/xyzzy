@@ -99,6 +99,7 @@
 (si:*load-library "project") (gc)
 (si:*load-library "git") (gc)
 (si:*load-library "wsl") (gc)
+(si:*load-library "file-watch") (gc)
 (si:*load-library "agent") (gc)
 (si:*load-library "lsp") (gc)
 (si:*load-library "modeline") (gc)
