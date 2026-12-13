@@ -71,7 +71,17 @@
   (setq auto-save nil)
   (set-default-directory dir)
   (make-local-variable '*find-error-scanner*)
-  (setq *find-error-scanner* scanner))
+  (setq *find-error-scanner* scanner)
+  ;; **出力バッファを消して書き直すので、エラーリストはここで空にする。**
+  ;; このままだと前の compile / grep のエントリが残り、next-error が
+  ;; 新しい grep ヒットではなくそちらへ飛ぶ (issue #444)。非同期 grep
+  ;; は終了までリストを構築できないので、*error-buffer* だけ先に出力
+  ;; バッファへ向けておく —— 走査中の next-error は first-error の
+  ;; 遅延構築がそこから作る。
+  (setq *error-list* nil
+	*rerror-list* nil
+	*error-shown-p* nil
+	*error-buffer* buffer))
 
 (defun scan-files-sync (pattern buffer temp scanner file dir)
   (unwind-protect
@@ -107,6 +117,12 @@
     (set-buffer buffer)
     (goto-char (point-min)))
   (set-buffer-modified-p nil)
+  ;; 出し終えたのでエラーリストを構築する (issue #444)。
+  ;; 利用者がバッファを読んでいるかもしれないのでポイントは保存する。
+  (save-excursion
+    (set-buffer buffer)
+    (save-excursion
+      (build-error-list)))
   (run-hooks '*grepd-hook*)
   (message "done"))
 
@@ -150,6 +166,11 @@
     (when async-grep-temp-buffer
       (delete-buffer async-grep-temp-buffer)
       (setq async-grep-temp-buffer nil))
+    ;; 出力が出揃った (または中断で確定した) のでエラーリストを構築する。
+    ;; 呼び出し経路 (タイマ完了 / モードキーマップの C-g / scan-files の
+    ;;  kill) はすべて選択バッファ = 出力バッファ (issue #444)。
+    (save-excursion
+      (build-error-list))
     (run-hooks '*grepd-hook*)
     (message "done"))
   t)
