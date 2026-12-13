@@ -73,7 +73,16 @@
 		(set-buffer buffer)
 		(save-excursion
 		  (goto-char (point-min))
-		  (grep-scan-file (concatenate 'string "<" bufname ">") scanner))))))))
+		  (grep-scan-file (concatenate 'string "<" bufname ">") scanner))))))
+	;; **出し終えた時点でエラーリストを構築し直す。** 出力は
+	;; *compilation* を上書きするのに、構築し直さないと
+	;; *error-list* は前の compile のエラーを指したままで、
+	;; next-error が grep ヒットではなくそちらへ飛ぶ (issue #444)。
+	;; ポイントは利用者の位置を動かさないように保存する。
+	(save-excursion
+	  (set-buffer sbuffer)
+	  (save-excursion
+	    (build-error-list)))))
     (run-hooks '*grep-hook*)
     (message "completed.")
     t))

@@ -296,8 +296,19 @@ Windows には無い別のパスへ変わってしまう (#448)。kotlinc の出
 	;; ある —— grep 系は build-error-list を呼ばないので、そのままだと
 	;; 最初の C-x ` が必ず失敗する。空ならこのバッファから構築する
 	;; (issue #410)。
+	;; **構築先は *error-buffer* が生きていればそちら。** grep 系は
+	;; 走査開始時点でリストを空にして *error-buffer* だけ出力バッファへ
+	;; 向ける (非同期 grep は終わるまで構築できない) ので、ここで
+	;; 選択中バッファを見ると利用者のソースバッファを誤って解析する
+	;; (issue #444)。
 	(unless *error-list*
-	  (build-error-list)))
+	  (if (and *error-buffer*
+		   (not (deleted-buffer-p *error-buffer*)))
+	      (save-excursion
+		(set-buffer *error-buffer*)
+		(save-excursion
+		  (build-error-list)))
+	    (build-error-list))))
     (build-error-list))
   (if (goto-error nil)
       t

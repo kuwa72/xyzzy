@@ -383,3 +383,124 @@ build-error-list はポイントから前方向に走査するので、呼ぶ側
 		    '("Exception in y: unbound variable"
 		      " at line 13, char 5 of prog.ss"))
   => ("prog.ss" 13))
+
+;;; ------------------------------------------------------------------
+;;; issue #444: grep が *error-list* をリセットしない
+;;;
+;;; compile でエラーリストを構築したあと grep を走らせると、grep の
+;;; 出力は *compilation* を上書きするのに *error-list* は古い compile
+;;; エラーを指したままだった。next-error が grep ヒットではなく前の
+;;; compile エラーへ飛ぶ。grep は compile と同じジャンプ機構を使う
+;;; 設計なので、出力を出し終えた時点でエラーリストを構築し直す必要
+;;; がある。
+
+(require "grep")
+(require "grepd")
+
+(defun errors-test-grep-target (name)
+  "NAME のバッファを 10 行作り、5 行目に needle を含める。"
+  (let ((buf (create-new-buffer name)))
+    (save-excursion
+      (set-buffer buf)
+      (erase-buffer buf)
+      (dotimes (i 10)
+	(insert (format nil "~Aline ~A\n"
+			(if (= (1+ i) 5) "needle " "")
+			(1+ i)))))
+    buf))
+
+(deftest grep-resets-error-list ()
+  "compile のエラーリストが残っていても、grep 後の next-error は
+grep ヒットへ飛び、古い compile エラーへは飛ばない (issue #444)"
+  (errors-test-reset)
+  (let ((ctarget (errors-test-target "grep444-compile-target" 10))
+	(gtarget (errors-test-grep-target "grep444-hit-target"))
+	(comp nil))
+    (unwind-protect
+	(progn
+	  ;; 1. compile 相当のエラーリストを構築
+	  (setq comp (errors-test-compilation "*compilation*"
+					      "<grep444-compile-target>:3:boom"))
+	  (ed::build-error-list)
+	  ;; 2. grep を実行 (ヒットは grep444-hit-target の 5 行目だけ)
+	  (set-buffer gtarget)
+	  (ed::grep "needle" 1)
+	  ;; 3. next-error は grep ヒットの 5 行目へ飛ぶ。
+	  ;;    リセットされないなら compile エラーの 3 行目へ飛ぶ。
+	  (and (ed::next-error)
+	       (equal (errors-test-visit)
+		      '("grep444-hit-target" 5))))
+      (errors-test-cleanup ctarget gtarget comp)))
+  => t)
+
+(deftest grep-output-buffer-becomes-error-buffer ()
+  "grep 後は *error-buffer* が grep の出力バッファを指し、
+*error-list* は古い compile エラーではなく grep ヒットを持つ (issue #444)"
+  (errors-test-reset)
+  (let ((ctarget (errors-test-target "grep444-hitbuf-compile" 10))
+	(gtarget (errors-test-grep-target "grep444-hitbuf-target"))
+	(comp nil))
+    (unwind-protect
+	(progn
+	  (setq comp (errors-test-compilation "*compilation*"
+					      "<grep444-hitbuf-compile>:3:boom"))
+	  (ed::build-error-list)
+	  (set-buffer gtarget)
+	  (ed::grep "needle" 1)
+	  ;; ヒットは 1 件だけで、マーカは grep 対象バッファを指す。
+	  ;; リセットされないなら compile 対象バッファを指したまま。
+	  (and ed::*error-buffer*
+	       (not (deleted-buffer-p ed::*error-buffer*))
+	       (equal (buffer-name ed::*error-buffer*) "*compilation*")
+	       (= (length ed::*error-list*) 1)
+	       (eq (marker-buffer (car (car ed::*error-list*))) gtarget)))
+      (errors-test-cleanup ctarget gtarget comp)))
+  => t)
+
+(deftest fgrep-also-resets-error-list ()
+  "fgrep も同じ grep1 経由なのでリセットされる (issue #444)"
+  (errors-test-reset)
+  (let ((ctarget (errors-test-target "grep444-fcompile-target" 10))
+	(gtarget (errors-test-grep-target "grep444-fhit-target"))
+	(comp nil))
+    (unwind-protect
+	(progn
+	  (setq comp (errors-test-compilation "*compilation*"
+					      "<grep444-fcompile-target>:3:boom"))
+	  (ed::build-error-list)
+	  (set-buffer gtarget)
+	  (ed::fgrep "needle" 1)
+	  (and (ed::next-error)
+	       (equal (errors-test-visit)
+		      '("grep444-fhit-target" 5))))
+      (errors-test-cleanup ctarget gtarget comp)))
+  => t)
+
+(deftest grepd-scan-files-resets-error-list ()
+  "grep-dialog 系 (scan-files, 出力は *grep*) もエラーリストを
+構築し直すので、next-error は古い compile エラーへ飛ばない (issue #444)"
+  (errors-test-reset)
+  (let ((ctarget (errors-test-target "grep444-scan-compile-target" 10))
+	(comp nil)
+	(dir (concat (si:system-root) "unittest/data/grep444-fixture/")))
+    (unwind-protect
+	(progn
+	  (unless (file-directory-p dir) (create-directory dir))
+	  (with-open-file (s (concat dir "scanhit.txt")
+			     :direction :output :if-exists :supersede
+			     :if-does-not-exist :create)
+	    (dotimes (i 10)
+	      (format s "~Aline ~A~%" (if (= (1+ i) 5) "needle " "") (1+ i))))
+	  ;; compile 相当のエラーリストを先に構築
+	  (setq comp (errors-test-compilation "*compilation*"
+					      "<grep444-scan-compile-target>:3:boom"))
+	  (ed::build-error-list)
+	  ;; grep-dialog と同じ scan-files 経路 (同期) で検索
+	  (ed::scan-files "needle" "scanhit.txt" dir nil)
+	  (and (ed::next-error)
+	       (equal (errors-test-visit) '("scanhit.txt" 5))))
+      (errors-test-cleanup ctarget comp)
+      (ignore-errors
+	(delete-file (concat dir "scanhit.txt"))
+	(delete-directory dir))))
+  => t)
