@@ -70,6 +70,17 @@ xyzzy リリースノート
     示せた。再現方法は `docs/dev/dx-probe.md`。
     Wine/CI で動く部分は `unittest/dx-probe-tests.l` に固定した。
 
+  * dx-probe の実機 Windows 証跡を修正込みの main で取り直し、
+    `call-process` のバッファ捕捉・エラー解析・compile コマンド推定・
+    typescript の LSP 登録の改善を windows / wsl 両コンテキストで確認した。
+    初回実行時の回避策だったファイル経由捕捉をやめ、probe 自身も
+    バッファ捕捉を使うようにした。あわせて `tools/win-xyzzy.sh` は
+    `tools/x package` が実際に作る `_dist/<arch>` を staging に使い、
+    古い `.lc` / `.wxp` を Windows 側コピーから消すようにした。
+    `find_load_path` は `.l` より `.lc` を優先するため、前回実行の
+    `.lc` が残っていると修正済みライブラリではなく古いライブラリを
+    測ってしまうことがあった。
+
 ### LSP
 
   * LSP の 3 つの欠陥を直した (Issue #451、いずれも typescript での

@@ -113,6 +113,16 @@
   (dx-file "C:\\Users\\x\\y.java")
   => "C:/Users/x/y.java")
 
+(deftest dx-call-process-capture-collects-output ()
+  "probe の出力捕捉は call-process のバッファ捕捉経由で読める"
+  (multiple-value-bind (rc out)
+      (dx-call-process-capture
+       (if (featurep :unix)
+	   "echo dx-capture-ok"
+	 "cmd.exe /c echo dx-capture-ok"))
+    (list rc (and (string-match "dx-capture-ok" out) t)))
+  => (0 t))
+
 (deftest dx-probe-build-resolves-config ()
   "java サンプルで build.l の mvn compile が解決できる"
   (project-default-build-command

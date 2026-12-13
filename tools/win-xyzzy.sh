@@ -93,10 +93,20 @@ dir=$(to_wsl_path "$win_dir")
 # the docs, the dictionaries.  Unpacking it once is much cheaper than copying
 # 30 MB across the 9p share on every run.
 stage_base() {
+  mkdir -p "$dir"
+  # tools/x package installs a runnable tree in _dist/<arch>; it does not
+  # build a zip.  Use that tree directly when present, and keep the zip path
+  # for trees staged by the release packaging.  cp -a preserves mtimes, which
+  # the incremental cp -ru overlay below relies on.
+  if [ -d "$root/_dist/$arch" ]; then
+    echo "### copying _dist/$arch into $win_dir"
+    cp -a "$root/_dist/$arch"/. "$dir"/
+    return
+  fi
   local zip
   zip=$(ls -1 "$build"/xyzzy-*.zip 2>/dev/null | sort -V | tail -1) || true
   if [ -z "${zip:-}" ]; then
-    echo "win-xyzzy.sh: no package in $build; run 'tools/x package $arch' first" >&2
+    echo "win-xyzzy.sh: no _dist/$arch or package in $build; run 'tools/x package $arch' first" >&2
     exit 2
   fi
   echo "### unpacking $(basename "$zip") into $win_dir"
@@ -108,8 +118,7 @@ stage_base() {
   local inner
   inner=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d | head -1)
   inner=${inner:-$tmp}
-  mkdir -p "$dir"
-  cp -r "$inner"/. "$dir"/
+  cp -a "$inner"/. "$dir"/
   rm -rf "$tmp"
 }
 
@@ -117,6 +126,16 @@ if [ "${1:-}" = --stage ] || [ ! -f "$dir/xyzzy.exe" ] \
    || [ "${XYZZY_WIN_REFRESH:-}" = 1 ]; then
   stage_base
 fi
+
+# Generated Lisp caches are not incremental-copy safe.  find_load_path
+# prefers .lc over .l without checking timestamps, so a .lc left behind by
+# an earlier stage silently runs the previous library even when cp -ru has
+# updated the .l next to it.  Drop the target-side caches; current .lc files
+# (when tools/x bytecompile made them) are copied back below.  The dump
+# images are caches too, and a same-binary image cannot know that lisp/
+# changed underneath it.
+find "$dir/lisp" -type f -name '*.lc' -delete 2>/dev/null || true
+rm -f "$dir"/*.wxp
 
 # Everything that moves while working.  The .exe files land next to the
 # library rather than under bin/, which is where -load looks for them.
