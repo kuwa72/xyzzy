@@ -12,7 +12,7 @@
 
 (deftest cockpit-probe-helper-files-exist ()
   "Both terminal helpers and both external-write helpers are shipped"
-  (mapcar #'file-exist-p
+  (mapcar #'(lambda (f) (file-exist-p (merge-pathnames f (cwd))))
 	  '("misc/cockpit-probe/native-pty.ps1"
 	    "misc/cockpit-probe/wsl-pty.sh"
 	    "misc/cockpit-probe/write-external.ps1"
@@ -20,7 +20,7 @@
   => (t t t t))
 
 (deftest cockpit-probe-evidence-directory-exists ()
-  (file-directory-p "misc/cockpit-probe/evidence")
+  (file-directory-p (merge-pathnames "misc/cockpit-probe/evidence" (cwd)))
   => t)
 
 (deftest cp-escape-makes-one-line-evidence ()
