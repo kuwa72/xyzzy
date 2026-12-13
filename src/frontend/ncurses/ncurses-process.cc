@@ -36,15 +36,56 @@ void refresh_screen (int);
 
    **1 塊の xmalloc で確保して、その先頭を BLOCK で返す。** 配列は塊の途中を
    指すので、`xfree (envp)' では解放できない (呼ぶ側は BLOCK を xfree する)。
-   lenv が nil なら 0 を返す — その場合は呼ぶ側が `environ' をそのまま使う。 */
+   lenv が nil で端末既定値も要らないなら 0 を返す — その場合は呼ぶ側が
+   `environ' をそのまま使う。 */
+static int
+lisp_string_equals_ascii (lisp s, const char *ascii)
+{
+  size_t l = strlen (ascii);
+  if (xstring_length (s) != int (l))
+    return 0;
+  const ucs4_t *p = xstring_contents (s);
+  for (size_t i = 0; i < l; i++)
+    if (p[i] != (unsigned char)ascii[i])
+      return 0;
+  return 1;
+}
+
+static int
+environ_specified (lisp lenv, const char *name)
+{
+  for (lisp le = lenv; consp (le); le = xcdr (le))
+    {
+      lisp x = xcar (le);
+      if (consp (x) && stringp (xcar (x))
+          && lisp_string_equals_ascii (xcar (x), name))
+        return 1;
+    }
+  return 0;
+}
+
+static void
+environ_replace_or_add (char **envp, size_t &n, char *entry)
+{
+  size_t namelen = strchr (entry, '=') - entry;
+  for (size_t i = 0; i < n; i++)
+    if (!strncmp (envp[i], entry, namelen) && envp[i][namelen] == '=')
+      {
+        envp[i] = entry;
+        return;
+      }
+  envp[n++] = entry;
+}
+
 static char **
-build_environ (lisp lenv, void *&block)
+build_environ (lisp lenv, void *&block, int terminal_defaults = 0)
 {
   block = 0;
-  if (!consp (lenv))
+  if (!consp (lenv) && !terminal_defaults)
     return 0;
 
-  /* まず要る大きさを測る。既存の environ の数 + 指定の数 + 終端。 */
+  /* まず要る大きさを測る。既存の environ の数 + 指定の数 + 端末既定値
+     + 終端。既定値は static の文字列を指すので byte 領域には数えない。 */
   size_t nenv = 0;
   for (char **e = environ; e && *e; e++, nenv++)
     ;
@@ -60,7 +101,7 @@ build_environ (lisp lenv, void *&block)
         lspec += i2u8l (xstring_contents (xcdr (x)), xstring_length (xcdr (x)));
     }
 
-  size_t nptr = nenv + nspec + 1;
+  size_t nptr = nenv + nspec + (terminal_defaults ? 2 : 0) + 1;
   size_t lb = (lspec + sizeof (char *) - 1) / sizeof (char *) * sizeof (char *);
   char *buf = (char *)xmalloc (lb + sizeof (char *) * nptr);
   block = buf;
@@ -105,6 +146,19 @@ build_environ (lisp lenv, void *&block)
           }
       if (!found && xcdr (x) != Qnil)
         envp[n++] = entry;
+    }
+
+  /* xyzzy の端末エミュレータが解釈するのは xterm 系の 256 色 / truecolor
+     なので、pty を端末として使う子にはそれを広告する。親の environ に
+     ある TERM は xyzzy を包んでいる外側の端末のものなので、ここでは
+     明示的な `:environ' だけを尊重して置き換える。nil で消す指定も
+     「明示的」なので、その場合は既定値を復活させない。 */
+  if (terminal_defaults)
+    {
+      if (!environ_specified (lenv, "TERM"))
+        environ_replace_or_add (envp, n, (char *)"TERM=xterm-256color");
+      if (!environ_specified (lenv, "COLORTERM"))
+        environ_replace_or_add (envp, n, (char *)"COLORTERM=truecolor");
     }
   envp[n] = 0;
   return envp;
@@ -170,7 +224,8 @@ Process::~Process ()
       int status;
       waitpid (p_pid, &status, WNOHANG);
     }
-  delete p_term;
+  /* p_term はバッファが持つ。プロセスが終わっても画面を残すため、ここでは
+     捨てない (Buffer::~Buffer / replace_buffer_terminal が捨てる)。 */
 }
 
 void
@@ -186,7 +241,7 @@ Process::create (lisp command, lisp execdir, lisp lenv, int want_terminal)
 
   /* **fork の前に組む** (build_environ の注を参照)。 */
   void *envblock;
-  char **envp = build_environ (lenv, envblock);
+  char **envp = build_environ (lenv, envblock, want_terminal);
 
   // Use forkpty() to give the child a pseudo-terminal.
   // This enables shell prompts, line editing, and terminal-aware
@@ -284,7 +339,10 @@ Process::create (lisp command, lisp execdir, lisp lenv, int want_terminal)
      `execute-subprocess` や flymake のようにテキストが欲しい側は要らない。
      頼む側が `:terminal t` を渡す。 */
   if (want_terminal)
-    p_term = new Terminal (ws.ws_row, ws.ws_col);
+    {
+      p_term = new Terminal (ws.ws_row, ws.ws_col);
+      replace_buffer_terminal (p_bufp, p_term);
+    }
 }
 
 void
@@ -543,15 +601,11 @@ restart:
       // Check if child has exited (read() would have returned 0/error above)
       if (!check_process_alive (pr))
         {
-          // Drain any remaining output
-          for (;;)
-            {
-              u_char tmp[1024];
-              ssize_t n = read (pr->read_fd (), tmp, sizeof tmp);
-              if (n <= 0)
-                break;
-              // Process the last bits (simplified: just poll_output again)
-            }
+          /* 子の終了より前に書かれた出力は pty に残っている。以前ここで
+             tmp へ読み捨てていたので、終了と競った最後の分は端末にも
+             バッファにも入らなかった。同じ非ブロック読みをもう一度通し、
+             今度はちゃんと terminal / insert_output へ食わせる。 */
+          pr->poll_output ();
           pr->terminated ();
           Process *old_pr = pr;
           delete old_pr;
@@ -939,6 +993,11 @@ Fmake_process (lisp command, lisp keys)
   xprocess_outcode (process) = outcode;
   xprocess_eol_code (process) = eol;
 
+  /* 終わった端末の画面は残しておくが、同じバッファで次のプロセスを始めた
+     ときは新しい出力の邪魔になるので畳む。端末付きなら create がすぐ新しい
+     格子を置く。 */
+  replace_buffer_terminal (bp, 0);
+
   Process *pr = new Process (bp, process, Process::make_process_marker (bp));
   try
     {
@@ -978,13 +1037,9 @@ buffer_has_process (const Buffer *bp)
 Terminal *
 buffer_terminal (const Buffer *bp)
 {
-  for (lisp p = xsymbol_value (Vprocess_list); consp (p); p = xcdr (p))
-    {
-      Process *pr = posix_process (xcar (p));
-      if (pr && pr->process_buffer () == bp->lbp && pr->term ())
-        return pr->term ();
-    }
-  return 0;
+  /* 画面はバッファが持つ。プロセス一覧 (生きている pty) とは切り離すので、
+     子が終わったあとも最後の画面を読める。 */
+  return bp->b_terminal;
 }
 
 void

@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "ed.h"
+#include "term.h"
 #include "syntaxinfo.h"
 #include "binfo.h"
 #include "version.h"
@@ -180,6 +181,8 @@ Buffer::Buffer (lisp name, lisp filename, lisp dirname, int temporary)
 
   b_narrow_depth = 0;
   b_last_narrow_depth = 0;
+
+  b_terminal = 0;
 
   lvar = Qnil;
   lmap = Qnil;
@@ -380,6 +383,9 @@ Buffer::delete_contents ()
 
 Buffer::~Buffer ()
 {
+  delete b_terminal;
+  b_terminal = 0;
+
   for (WindowConfiguration *wc = WindowConfiguration::wc_chain; wc; wc = wc->wc_prev)
     for (int i = 0; i < wc->wc_nwindows; i++)
       if (wc->wc_data[i].bufp == this)

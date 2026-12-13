@@ -40,6 +40,23 @@
 sh の組み込みにもある (`unittest/flymake-tests.l` と同じ判断)。"
   (concat "echo " text))
 
+(defun process-async-terminal-lines (process)
+  "PROCESS の端末画面にある空でない行を上から返す。"
+  (multiple-value-bind (rows cols)
+      (si:terminal-screen-size process)
+    (declare (ignore cols))
+    (let ((lines nil))
+      (dotimes (r rows)
+        (let ((line (si:terminal-screen-line process r)))
+          (when (plusp (length line))
+            (push line lines))))
+      (nreverse lines))))
+
+(defun process-async-terminal-output-p (process text)
+  "PROCESS の端末画面に TEXT を含む行があるか。"
+  (some #'(lambda (line) (and (string-match text line) t))
+        (process-async-terminal-lines process)))
+
 
 ;;;; 出力がバッファに入る
 
@@ -139,3 +156,73 @@ sh の組み込みにもある (`unittest/flymake-tests.l` と同じ判断)。"
                     (ignore-errors (signal-process p2))))))
           (ignore-errors (signal-process p1))))))
   => (nil t))
+
+
+;;;; 端末の環境変数と終了後の画面
+
+;;; xyzzy の端末エミュレータは xterm 系の 256 色 / truecolor を解釈する。
+;;; 子にはその事実を TERM / COLORTERM で広告する。親プロセス側の TERM は
+;;; xyzzy を包んでいる端末のもので、xyzzy のエミュレータの能力ではない。
+(deftest process-async-terminal-injects-term-and-colorterm ()
+  (if (not (featurep :unix))
+      '(t t)
+    (with-process-async-buffer (buf)
+      (let ((p (make-process (concat "printf 'TERM=%s COLORTERM=%s\\n' "
+                                     "\"$TERM\" \"$COLORTERM\"; sleep 5")
+                             :output buf :terminal t)))
+        (unwind-protect
+            (if (not (si:process-terminal-p p))
+                '(t t)
+              (progn
+                (process-async-test-wait
+                 #'(lambda ()
+                     (and (process-async-terminal-output-p p "TERM=xterm-256color")
+                          (process-async-terminal-output-p p "COLORTERM=truecolor")))
+                 30)
+                (list (and (process-async-terminal-output-p p "TERM=xterm-256color") t)
+                      (and (process-async-terminal-output-p p "COLORTERM=truecolor") t))))
+          (ignore-errors (signal-process p))))))
+  => (t t))
+
+;;; `:environ' の指定は注入より強い。TERM の上書きだけでなく、nil による
+;;; 削除でも既定値を復活させない (利用者が明示した環境を黙って変えない)。
+(deftest process-async-terminal-environ-overrides-injection ()
+  (if (not (featurep :unix))
+      '(t t)
+    (with-process-async-buffer (buf)
+      (let ((p (make-process (concat "printf 'TERM=%s COLORTERM=%s\\n' "
+                                     "\"$TERM\" \"$COLORTERM\"; sleep 5")
+                             :output buf :terminal t
+                             :environ '(("TERM" . "xyzzy-test-term")
+                                        ("COLORTERM" . nil)))))
+        (unwind-protect
+            (if (not (si:process-terminal-p p))
+                '(t t)
+              (progn
+                (process-async-test-wait
+                 #'(lambda ()
+                     (and (process-async-terminal-output-p p "TERM=xyzzy-test-term")
+                          (process-async-terminal-output-p p "COLORTERM=$")))
+                 30)
+                (list (and (process-async-terminal-output-p p "TERM=xyzzy-test-term") t)
+                      (and (process-async-terminal-output-p p "COLORTERM=$") t))))
+          (ignore-errors (signal-process p))))))
+  => (t t))
+
+;;; 子が終わっても端末の格子はバッファに残る。CLI エージェントの最後の
+;;; 出力は、プロセスの終了と同時にレビュー不能になってはいけない。
+;;; キー送出は生きている pty が無いので黙って成功にはせず nil を返す。
+(deftest process-async-terminal-screen-survives-process-exit ()
+  (if (not (featurep :unix))
+      '(t nil)
+    (with-process-async-buffer (buf)
+      (let ((p (make-process "echo terminal-final-output; sleep 1"
+                             :output buf :terminal t)))
+        (let ((had-terminal (and (si:process-terminal-p p) t)))
+          (process-async-test-wait
+           #'(lambda () (not (eq (process-status p) :run))) 30)
+          (if (not had-terminal)
+              '(t nil)
+            (list (and (process-async-terminal-output-p p "terminal-final-output") t)
+                  (and (si:terminal-send-key p #\A) t)))))))
+  => (t nil))

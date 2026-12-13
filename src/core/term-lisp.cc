@@ -16,15 +16,13 @@ static Terminal *
 process_terminal (lisp process)
 {
   check_process (process);
-  /* 実体が在るかだけを見る。**基底の型で足りる** (Terminal はバッファから
-     フロントエンドに聞く)。 */
-  if (!xprocess_data (process))
-    return 0;
+  /* 端末画面はバッファが持ち、子プロセスが終わっても残る。だからここでは
+     xprocess_data (生きているプロセス側の実体) は要求しない。バッファ自体が
+     消えていれば画面も一緒に捨てられている。 */
   lisp lbuf = xprocess_buffer (process);
-  if (!bufferp (lbuf))
+  if (!bufferp (lbuf) || !xbuffer_bp (lbuf))
     return 0;
-  Buffer *bp = Buffer::coerce_to_buffer (lbuf);
-  return buffer_terminal (bp);
+  return buffer_terminal (xbuffer_bp (lbuf));
 }
 
 // (si:process-terminal-p process) → t/nil
@@ -171,11 +169,8 @@ Fsi_terminal_send_key (lisp process, lisp lkey)
 
   char buf[16];
   int len = terminal_key_to_bytes (term, c, buf, sizeof buf);
-  if (len > 0)
-    {
-      buffer_terminal_send (bp, buf, len);
-      return Qt;
-    }
+  if (len > 0 && buffer_terminal_send (bp, buf, len))
+    return Qt;
   return Qnil;
 }
 
