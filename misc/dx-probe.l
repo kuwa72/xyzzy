@@ -332,6 +332,12 @@ keyword-hash-table 方式: core が色付けに使うのと同じ gethash で引
 	    (save-excursion
 	      (set-buffer buf)
 	      (insert-file-contents src)
+	      ;; バッファにファイル名を持たせる。実際の利用では
+	      ;; find-file 経由で必ずファイル名があるのに、ここで
+	      ;; 名無しバッファにするとモードがプロジェクトマーカ
+	      ;; (Cargo.toml 等) を見に行けず、実機と違う結果になる
+	      ;; (issue #449)。
+	      (set-buffer-file-name src)
 	      (funcall mode)
 	      (let ((cmd (and (boundp 'ed::*compile-command*)
 			      ed::*compile-command*)))

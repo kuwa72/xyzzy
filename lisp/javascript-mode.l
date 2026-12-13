@@ -9,6 +9,7 @@
 
 (require "cc-mode")
 (require "re-kwd")
+(require "project")
 
 (export '(*javascript-mode-hook* *javascript-mode-map* javascript-mode
           *javascript-keyword-file* *javascript-indent-tabs-mode*
@@ -124,6 +125,7 @@
   (setq comment-start "// ")
   (setq comment-end "")
   (setq comment-start-skip "/\\(\\*+\\|/\\)[ \t]*")
+  (project-setup-compile-command "node --check @FILE@")
   (run-hooks '*javascript-mode-hook*))
 
 ;;; ============================================================
@@ -146,6 +148,7 @@
   (when *typescript-keyword-hash-table*
     (make-local-variable 'keyword-hash-table)
     (setq keyword-hash-table *typescript-keyword-hash-table*))
+  (project-setup-compile-command "tsc --noEmit @FILE@")
   (run-hooks '*typescript-mode-hook*))
 
 

@@ -6,6 +6,7 @@
 (provide "lispmode")
 
 (in-package "editor")
+(require "project")
 
 (export '(*lisp-mode-hook* *lisp-interaction-mode-hook* *lisp-indent-offset*
 	  *find-buffer-package-hook*
@@ -617,6 +618,7 @@
   (setq comment-indent-function 'lisp-comment-indent)
   (when *lisp-comment-column*
     (setq comment-column *lisp-comment-column*))
+  (project-setup-compile-command "xyzzy-batch -q -load @FILE@")
   (run-hooks '*lisp-mode-hook*))
 
 (defun lisp-interaction-mode ()
