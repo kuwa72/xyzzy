@@ -518,23 +518,19 @@ DX_PROBE_ROOT (xyzzy 形式) の部分を DX_PROBE_LINUX_ROOT で置き換える
 	  (dx-row lang "lsp-registration" "fail"
 		  (format nil "~A not in *lsp-default-servers*" (dx-mode-name-string mode))))))))
 
-(defun dx-capture-file ()
-  "コマンド出力の退避先。実機 Windows では call-process のバッファ捕捉が
-**空を返す** (Wine では動く。 rc は正しいのに出力パイプが届かない)。
-ファイル捕捉は正しく動くので、一時ファイル経由にする。"
-  (let ((tmp (or (dx-env "TEMP") (dx-env "TMP"))))
-    (dx-join (if (and tmp (file-exist-p tmp)) tmp (cwd)) "dx-probe-capture.out")))
-
 (defun dx-call-process-capture (cmd)
   "CMD を実行し、(values 終了コード 出力文字列) を返す。
-出力はファイル経由 (上記の Windows 実機問題の回避)。"
-  (let ((f (dx-capture-file)))
-    (ignore-errors (delete-file f))
-    (let ((rc (ignore-errors
-		(call-process cmd :output f :error f :wait t :show :hide))))
-      (values rc
-	      (and (file-exist-p f)
-		   (ignore-errors (dx-read-file-text f)))))))
+issue #447 でバッファ捕捉そのものが実機 Windows に実装されたので、
+probe は回避策ではなく機能側と同じバッファ捕捉を使う。"
+  (let ((buf (create-new-buffer " *dx-probe-capture*")))
+    (unwind-protect
+	(let ((rc (ignore-errors
+		    (call-process cmd :output buf :error buf :wait t :show :hide))))
+	  (values rc
+		  (save-excursion
+		    (set-buffer buf)
+		    (buffer-substring (point-min) (point-max)))))
+      (ignore-errors (delete-buffer buf)))))
 
 (defun dx-tool-available-p (tool)
   "コンテキストに応じたシェルで TOOL を探す。
