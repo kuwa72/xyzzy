@@ -21,6 +21,7 @@
 (require "project")
 (require "git")
 (require "wsl")
+(require "file-watch")
 
 (export '(*agent-command* *agent-command-list* *agent-file-reference-prefix*
 	  *agent-mode-map* *agent-mode-hook*
@@ -332,25 +333,27 @@ agent のプロンプトへ貼り付ける。"
     buf))
 
 (defun agent-revert-changed ()
-  "ディスク上で変更された未編集バッファをまとめて再読み込みする。
-エージェントはエディタの外でファイルを書き換えるので、開いて
-いるバッファは古いまま残る。編集中 (buffer-modified-p) のものは
-コンフリクトを避けて触らない。"
+  "ディスク上で変更されたバッファをいま一度だけ調べる。
+通常は file-watch のアイドルポーリングが先に未編集バッファを読み直すので、
+このコマンドはタイマを待たずに確かめたいときの手動トリガーとして残す。
+編集中 (buffer-modified-p) のものは内容を壊さないよう読み直さず、
+黙って飛ばさずに競合一覧へ入れる。
+
+戻り値は読み直したバッファ名のリスト、第 2 値は競合したバッファ名の
+リスト。"
   (interactive)
-  (let ((reverted nil))
-    (dolist (buf (buffer-list))
-      (save-excursion
-	(set-buffer buf)
-	(when (and (get-buffer-file-name)
-		   (not (buffer-modified-p))
-		   (not (verify-visited-file-modtime buf))
-		   (ignore-errors (revert-buffer) t))
-	  (push (buffer-name buf) reverted))))
+  (multiple-value-bind (reverted conflicts) (file-watch-check-all)
     (when (interactive-p)
-      (if reverted
-	  (message "reverted: ~{~A~^, ~}" (nreverse reverted))
-	(message "変更されたバッファはありません")))
-    (nreverse reverted)))
+      (cond ((and conflicts reverted)
+	     (message "reverted: ~{~A~^, ~}; disk conflict (not reverted): ~{~A~^, ~}"
+		      reverted conflicts))
+	    (conflicts
+	     (message "disk conflict (not reverted): ~{~A~^, ~}" conflicts))
+	    (reverted
+	     (message "reverted: ~{~A~^, ~}" reverted))
+	    (t
+	     (message "変更されたバッファはありません"))))
+    (values reverted conflicts)))
 
 ;;; ------------------------------------------------------------------
 ;;; ドロワー

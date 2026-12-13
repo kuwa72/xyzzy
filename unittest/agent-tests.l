@@ -168,3 +168,36 @@
       (ignore-errors (delete-file file)))
     result)
   => "version-2\n")
+
+(deftest agent-revert-changed-surfaces-conflicts ()
+  "編集中バッファは黙って飛ばさず、競合一覧に入れて返す"
+  (let* ((file (make-temp-file-name))
+	 (buf nil)
+	 (result nil))
+    (unwind-protect
+	(progn
+	  (with-open-file (s file :direction :output :if-exists :supersede)
+	    (princ "version-1\n" s))
+	  (find-file file)
+	  (setq buf (get-file-buffer file))
+	  (with-open-file (s file :direction :output :if-exists :supersede)
+	    (princ "version-2\n" s))
+	  (set-file-write-time file (+ (get-universal-time) 60))
+	  (save-excursion
+	    (set-buffer buf)
+	    (goto-char (point-min))
+	    (insert "local\n"))
+	  (multiple-value-bind (reverted conflicts) (agent-revert-changed)
+	    (setq result
+		  (list (not (and (member (buffer-name buf) reverted
+					  :test #'string=) t))
+			(and (member (buffer-name buf) conflicts
+				     :test #'string=) t)
+			(save-excursion
+			  (set-buffer buf)
+			  (string= (buffer-substring (point-min) (point-max))
+				   "local\nversion-1\n"))))))
+      (when buf (delete-buffer buf))
+      (ignore-errors (delete-file file)))
+    result)
+  => (t t t))
