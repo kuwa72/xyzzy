@@ -3,4 +3,4 @@
 #include "symtable.h"
 
 // ncurses frontend uses the full editor symbol table
-#include "gen/symtable-ed.cc"
+#include "symtable-ed.cc"

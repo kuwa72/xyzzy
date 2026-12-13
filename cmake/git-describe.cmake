@@ -22,7 +22,15 @@ if(NOT DEFINED XYZZY_SOURCE_DIR)
     message(FATAL_ERROR "git-describe.cmake: XYZZY_SOURCE_DIR is not set")
 endif()
 
-set(_out "${XYZZY_SOURCE_DIR}/src/core/gen/version-describe.h")
+# The output lives in the build tree (see GEN_DIR in CMakeLists.txt): the
+# source tree is shared by concurrent per-architecture builds, and writes
+# there raced each other (issue #443).  XYZZY_GEN_DIR is always passed by
+# CMakeLists.txt; the fallback keeps the script runnable by hand.
+if(DEFINED XYZZY_GEN_DIR)
+    set(_out "${XYZZY_GEN_DIR}/version-describe.h")
+else()
+    set(_out "${XYZZY_SOURCE_DIR}/src/core/gen/version-describe.h")
+endif()
 set(_content "/* No git info available - use the plain version string */")
 
 find_package(Git QUIET)
@@ -79,6 +87,7 @@ if(EXISTS "${_out}")
     file(READ "${_out}" _previous)
 endif()
 if(NOT "${_previous}" STREQUAL "${_content}\n")
-    file(MAKE_DIRECTORY "${XYZZY_SOURCE_DIR}/src/core/gen")
+    get_filename_component(_outdir "${_out}" DIRECTORY)
+    file(MAKE_DIRECTORY "${_outdir}")
     file(WRITE "${_out}" "${_content}\n")
 endif()
