@@ -96,6 +96,19 @@ xyzzy リリースノート
     `.lc` が残っていると修正済みライブラリではなく古いライブラリを
     測ってしまうことがあった。
 
+### 言語モード
+
+  * `typescript-mode` で色付けがほとんど効かなかったのを直した。
+    キーワードファイル `etc/TypeScript` には TypeScript 固有のキーワード
+    (`interface`・`type`・`enum` など) しか載っておらず、TypeScript の
+    コードに不可欠な JavaScript のキーワード (`function`・`const`・
+    `return` など) が色付け対象になっていなかった。ファイル先頭の
+    `;JavaScript` はキーワードファイル書式ではただのコメントで、
+    JavaScript のキーワードを取り込む意図だったものが機能していなかった。
+    書式に則った `;@include <JavaScript>` に直し、javascript-mode と
+    同等のキーワードに加えて TypeScript 固有のキーワードが色付けされる
+    ようにした。
+
 ### エージェント連携
 
   * 開いているファイルの外部変更をアイドル時にポーリングするようにした。
