@@ -98,6 +98,43 @@ xyzzy リリースノート
 
 ### エージェント連携
 
+  * CLI エージェントが入力待ちになったとき、または出力のまとまった
+    ターンを終えたらしいときに、モード行へ `Agent!` を出すようにした。
+    端末パーサは BEL と OSC 9 / 99 / 777 の通知シーケンスを数えるよう
+    になり、agent バッファはそのカウンタをポーリングする。devin CLI は
+    これらの明示通知を出すが、claude code は `preferredNotifChannel` を
+    `terminal_bell` に設定した場合だけなので、明示通知だけに依存すると
+    何も起きない環境が残る。そのため通知が無い場合は、Enter 相当の入力
+    (submit) 後に一定量以上の出力が続き、`*agent-attention-idle-seconds*`
+    (既定 5 秒) 止まったときをターン終了候補として扱う。起動時の描画や
+    Enter の echo だけで誤爆しないよう、submit を済ませていることと
+    出力が `*agent-attention-min-output-bytes*` (既定 64 バイト) 以上
+    あることを要件にした。表示は今見ている agent バッファでは出さず、
+    ユーザーがキーやマウスで応答し始めた時点で下げる。長時間無出力の
+    tool 実行で一度止まって見えても、出力が再開したあとの最後の停止は
+    再度検出する。この idle 判定は heuristic なので、無出力のまま
+    5 秒を超える tool 実行中にも一度は点灯しうる。
+  * `agent-diff` は agent 起動直前の作業ツリーを baseline として撮り、
+    現在の作業ツリーとの差だけを出すようにした。起動前からあった
+    未コミット変更や untracked ファイルが diff に混ざり、agent が直した
+    行なのか元々あった行なのかをユーザーが頭の中で引き算する必要が
+    あったためである。baseline は `GIT_INDEX_FILE` を一時ファイルへ向けた
+    `git read-tree --empty` / `git add -A` / `git write-tree` で作る。
+    これは HEAD・ユーザーの index・stash ref を一切書き換えず、ignore
+    されていない untracked ファイルまで含む tree object を object
+    database に残すだけなので、進行中の git 状態を壊さない。比較時にも
+    同じ方法で現在の tree を撮り、2 つの tree object を diff する。
+    diff バッファの `g` では current snapshot を撮り直すので、hunk を
+    reverse した結果や agent の追加変更が残らない固定 diff に戻ることは
+    ない。`C-u M-x agent-diff` は従来どおり HEAD との diff、git
+    リポジトリでない場合や snapshot に失敗した場合は従来の作業ツリー
+    diff へ下がる。ignore されるファイルは従来どおり対象外。
+  * 同じ basename のプロジェクトを同時に開いたとき、agent バッファ名が
+    衝突して別プロジェクトの agent へ接続するのを避けるようにした。
+    これまでは `*Agent:<leaf>*` だけを見ていたため、`~/src/a/tool` と
+    `~/src/b/tool` のような配置では root の違うプロセスを取り違えた。
+    既存バッファが別 root に紐づいている場合だけ `*Agent:tool<2>*` の
+    ような suffix を付け、同じ root の既存 agent には従来どおり再接続する。
   * 開いているファイルの外部変更をアイドル時にポーリングするようにした。
     これまではウィンドウへフォーカスが戻ったときとバッファを切り替えた
     ときだけ modtime を調べていたため、xyzzy の中で動かしている CLI

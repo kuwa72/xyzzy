@@ -1482,7 +1482,10 @@ Window::wheel_scroll (const wheel_info &wi)
                                                  b, sizeof b);
                 if (l <= 0)
                   break;
-                buffer_terminal_send (w_bufp, b, l);
+                if (buffer_terminal_send (w_bufp, b, l))
+                  /* ホイール操作も TUI への応答なので注意表示を下げる対象にする。
+                     CR/LF を含まないので submit にはしない。 */
+                  term->note_user_input (0);
               }
             return;
           }

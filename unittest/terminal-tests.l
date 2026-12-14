@@ -64,6 +64,38 @@
 
 
 ;;; ------------------------------------------------------------------
+;;; 出力・通知の観測カウンタ (agent の注意状態検出用)
+
+(deftest terminal-activity-counts-output ()
+  "feed 1 回とバイト数が観測できる。通知・入力は無関係なので 0。"
+  (multiple-value-list (si:*terminal-activity-for-test "abc"))
+  => (1 3 0 0 0))
+
+(deftest terminal-activity-counts-bell ()
+  "BEL は画面へ出ないが、agent の明示通知として数える"
+  (multiple-value-list (si:*terminal-activity-for-test (string (code-char 7))))
+  => (1 1 1 0 0))
+
+(deftest terminal-activity-counts-osc-notifications ()
+  "OSC 9 / 99 / 777 を通知として数える。
+OSC の終端 BEL を本文側の BEL と二重に数えない。"
+  (mapcar #'(lambda (seq)
+	      (nth 2 (multiple-value-list (si:*terminal-activity-for-test seq))))
+	  (list (esc "]9;done" (string (code-char 7)))
+		(esc "]99;title;body" (string (code-char 7)))
+		(esc "]777;notify;title;body" (string (code-char 7)))
+		(esc "]9;done" (string #\ESC) "\\")))
+  => (1 1 1 1))
+
+(deftest terminal-activity-ignores-non-notification-osc ()
+  "ウィンドウタイトルや色指定は通知ではないので数えない"
+  (nth 2 (multiple-value-list
+	  (si:*terminal-activity-for-test
+	   (concat (esc "]0;title" (string (code-char 7)))
+		   (esc "]10;#ffffff" (string (code-char 7)))))))
+  => 0)
+
+;;; ------------------------------------------------------------------
 ;;; SGR: 基本 16 色
 
 (deftest terminal-sgr-basic-fg ()

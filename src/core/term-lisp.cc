@@ -32,6 +32,32 @@ Fsi_process_terminal_p (lisp process)
   return boole (process_terminal (process) != 0);
 }
 
+static lisp
+terminal_activity_values (Terminal *term)
+{
+  multiple_value::count () = 5;
+  multiple_value::value (1) = make_integer (term->output_bytes ());
+  multiple_value::value (2) = make_integer (term->attention_serial ());
+  multiple_value::value (3) = make_integer (term->input_serial ());
+  multiple_value::value (4) = make_integer (term->submit_serial ());
+  return make_integer (term->output_serial ());
+}
+
+/* (si:terminal-activity process)
+     => (values output-serial output-bytes attention-serial input-serial submit-serial)
+
+   端末の内容ではなく、agent が状態遷移を作れる最低限の観測値だけを返す。
+   output-serial/bytes は子からの出力、attention-serial は BEL と OSC 9/99/777、
+   input/submit-serial は利用者が pty へ送ったキーとそのうち CR/LF を含むもの。 */
+lisp
+Fsi_terminal_activity (lisp process)
+{
+  Terminal *term = process_terminal (process);
+  if (!term)
+    FEsimple_error (Einvalid_function, process);
+  return terminal_activity_values (term);
+}
+
 // (si:terminal-screen-line process row) → string
 lisp
 Fsi_terminal_screen_line (lisp process, lisp lrow)
@@ -170,7 +196,10 @@ Fsi_terminal_send_key (lisp process, lisp lkey)
   char buf[16];
   int len = terminal_key_to_bytes (term, c, buf, sizeof buf);
   if (len > 0 && buffer_terminal_send (bp, buf, len))
-    return Qt;
+    {
+      term->note_user_input (terminal_input_submit_p (buf, len));
+      return Qt;
+    }
   return Qnil;
 }
 
@@ -258,9 +287,11 @@ Fsi_terminal_feed_for_test (lisp lrows, lisp lcols, lisp string)
   int l = xstring_length (string);
   if (l > 0)
     {
-      size_t n = i2u8l (xstring_contents (string), l);
-      char *b = (char *)xmalloc (n + 1);
-      i2u8 (xstring_contents (string), l, b);
+      size_t cap = i2u8l (xstring_contents (string), l);
+      char *b = (char *)xmalloc (cap);
+      /* i2u8l/ i2u8 は C 文字列用に末尾 NUL 分を含める。端末へは
+         payload だけを流し、NUL を出力・入力として数えない。 */
+      size_t n = size_t (i2u8 (xstring_contents (string), l, b) - b);
       term.feed ((const u_char *)b, int (n));
       xfree (b);
     }
@@ -282,6 +313,27 @@ Fsi_terminal_feed_for_test (lisp lrows, lisp lcols, lisp string)
       result = xcons (row, result);
     }
   return result;
+}
+
+/* (si:*terminal-activity-for-test string)
+     => si:terminal-activity と同じ 5 値。
+
+   実プロセス無しで、BEL / OSC 通知のパースと出力カウンタを試す口。 */
+lisp
+Fsi_terminal_activity_for_test (lisp string)
+{
+  check_string (string);
+  Terminal term (4, 20);
+  int l = xstring_length (string);
+  if (l > 0)
+    {
+      size_t cap = i2u8l (xstring_contents (string), l);
+      char *b = (char *)xmalloc (cap);
+      size_t n = size_t (i2u8 (xstring_contents (string), l, b) - b);
+      term.feed ((const u_char *)b, int (n));
+      xfree (b);
+    }
+  return terminal_activity_values (&term);
 }
 
 /* (si:terminal-paste-string process string)
@@ -331,14 +383,17 @@ Fsi_terminal_paste_string (lisp process, lisp string)
         cp[n++] = s[i];
     }
 
-  size_t u8l = i2u8l (cp, n);
-  char *b = (char *)xmalloc (u8l + 1);
-  i2u8 (cp, n, b);
+  size_t u8cap = i2u8l (cp, n);
+  char *b = (char *)xmalloc (u8cap);
+  size_t u8l = size_t (i2u8 (cp, n, b) - b);
 
   if (term->bracketed_paste_p ())
     buffer_terminal_send (bp, "\033[200~", 6);
-  if (u8l)
-    buffer_terminal_send (bp, b, int (u8l));
+  if (u8l && buffer_terminal_send (bp, b, int (u8l)))
+    /* bracketed paste 内の改行は実行ではない。無効なら CR はそのまま
+       Enter 相当なので、submit 判定へ通す。 */
+    term->note_user_input (!term->bracketed_paste_p ()
+                           && terminal_input_submit_p (b, int (u8l)));
   if (term->bracketed_paste_p ())
     buffer_terminal_send (bp, "\033[201~", 6);
 
@@ -381,9 +436,9 @@ Fsi_terminal_key_for_test (lisp lkey, lisp setup)
       int l = xstring_length (setup);
       if (l > 0)
         {
-          size_t n = i2u8l (xstring_contents (setup), l);
-          char *b = (char *)xmalloc (n + 1);
-          i2u8 (xstring_contents (setup), l, b);
+          size_t cap = i2u8l (xstring_contents (setup), l);
+          char *b = (char *)xmalloc (cap);
+          size_t n = size_t (i2u8 (xstring_contents (setup), l, b) - b);
           term.feed ((const u_char *)b, int (n));
           xfree (b);
         }

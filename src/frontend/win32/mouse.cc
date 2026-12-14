@@ -158,7 +158,10 @@ send_mouse_to_terminal (Window *wp, WPARAM wparam, LPARAM lparam, int op)
   if (op == mouse_state::DOWN && selected_window () != wp)
     wp->set_window ();
 
-  buffer_terminal_send (wp->w_bufp, b, l);
+  if (buffer_terminal_send (wp->w_bufp, b, l))
+    /* TUI へ届く操作なら、通知を見て応答し始めた入力として数える。
+       マウス報告に CR/LF は無いので submit にはしない。 */
+    term->note_user_input (0);
   return 1;
 }
 
