@@ -266,18 +266,26 @@ LIMIT 非 nil なら先頭 LIMIT バイトだけ読む。"
 		   "\r" ""))
 	(insert-file-contents file)))))
 
-(defun wsl-call-process (command-line buffer)
+(defun wsl-call-process (command-line buffer &optional input)
   "COMMAND-LINE を実行し、標準出力と標準エラーを BUFFER の末尾に挿入する。
-戻り値は終了コード (`call-process' と同じ)。wsl.exe 向けに
-`WSL_UTF8=1' を環境変数に足して起動する (他のプログラムには無害)。"
+戻り値は終了コード (`call-process' と同じ)。INPUT があればそのファイルを
+標準入力に使う。wsl.exe 向けに `WSL_UTF8=1' を環境変数に足して起動する
+(他のプログラムには無害)。"
   (let ((outfile (make-temp-file-name)))
     (unwind-protect
 	(prog1
-	    (call-process command-line
-			  :output outfile
-			  :environ '(("WSL_UTF8" . "1"))
-			  :show :hide
-			  :wait t)
+	    (if input
+		(call-process command-line
+			      :input input
+			      :output outfile
+			      :environ '(("WSL_UTF8" . "1"))
+			      :show :hide
+			      :wait t)
+	      (call-process command-line
+			    :output outfile
+			    :environ '(("WSL_UTF8" . "1"))
+			    :show :hide
+			    :wait t))
 	  (wsl-insert-command-output buffer outfile))
       (ignore-errors (delete-file outfile)))))
 
@@ -739,7 +747,11 @@ Linux パスは `wsl-translate-log-paths' で Windows パスに
 	     (m-end (match-end 1)))
 	(if (wsl-path-boundary-p log-string m-start)
 	    (let* ((linux-path (subseq log-string m-start m-end))
-		   (win-path (wsl-path-to-windows linux-path target-distro)))
+		   ;; diff の /dev/null はファイルではなくパッチ文法なので、
+		   ;; UNC に写すと new/deleted file の patch が壊れる。
+		   (win-path (if (string= linux-path "/dev/null")
+				 linux-path
+			       (wsl-path-to-windows linux-path target-distro))))
 	      (setq result (concat result
 				   (subseq log-string start m-start)
 				   win-path))

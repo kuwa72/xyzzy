@@ -142,6 +142,35 @@ xyzzy リリースノート
       プロジェクトなので、起動済みクライアントの再利用もコマンドだけで
       なくルートで照合する。
 
+### Git
+
+  * `git-diff` バッファで hunk 単位のレビュー操作ができるようにした。
+    `n` / `p` で hunk を移動し、`RET` で hunk のあるソース行へ跳び、
+    `r` で現在の hunk だけを working tree に逆適用する。CLI エージェントの
+    出力を読むときの主要な操作は「この hunk だけ残す / 戻す」なので、
+    ファイル全体や index を対象にする操作より先にこの粒度を用意した。
+    逆適用は表示中の diff から 1 hunk だけを切り出し、ファイルヘッダを
+    付け直して `git apply --reverse --unidiff-zero` の標準入力へ渡す。
+    WSL プロジェクトでは従来どおり WSL 側の git が使われ、成功後は
+    diff バッファを同じコマンドで更新する。ファイルを指定した diff の
+    pathspec はプロジェクトルートからの相対パスに揃える。Windows/UNC の
+    絶対パスは WSL 側の git の pathspec として解釈できないためで、あわせて
+    区切りは git が受け付ける `/' に正規化する。diff 出力ではコンパイル
+    ログ向けの Linux パス翻訳を止め、本文中に絶対パスらしい文字列を含む
+    行や `/dev/null' を patch 素材のまま保つ。切り出した patch は
+    BOM 無し UTF-8・LF の一時ファイルに書く。Windows の既定の CRLF 出力で
+    書くと `git apply' が CR を行末の空白として扱い、正しい patch を
+    拒否することがあるためである。new/deleted file の hunk は逆適用できる。
+    binary や mode-only の entry には hunk が無く、rename/copy の entry は
+    ファイル名まで戻ってしまうので拒否する。chmod と内容変更が混ざって
+    いる entry では、hunk を戻す操作が無関係な chmod まで戻さないように
+    mode 行は切り出す patch から外す。regular file と symlink のように
+    オブジェクト種別が変わる typechange は chmod と区別して拒否する。
+    stage/unstage-hunk は working tree のレビューとは別の index 操作なので
+    今回は対象外。あわせて `git-status' で rename 行 (`R old -> new') を
+    `old -> new' 全体がパスであるかのように開いていた問題を直し、移動先を
+    開くようにした。
+
 ### WSL
 
   * Windows 版パッケージに `xyzzy-wsl` を同梱し、WSL 側で

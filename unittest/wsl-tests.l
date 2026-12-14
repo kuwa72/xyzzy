@@ -214,6 +214,14 @@
       "make[1]: Entering directory '\\\\wsl.localhost\\Ubuntu\\home\\user\\proj'"
       "(\\\\wsl.localhost\\Ubuntu\\home\\user\\a.o): undefined ref"))
 
+(deftest wsl-translate-log-paths-keeps-dev-null ()
+  "diff の /dev/null は Linux ファイルではなくパッチ文法なので翻訳しない"
+  (let ((*wsl-unc-prefix* "\\\\wsl.localhost"))
+    (list (wsl-translate-log-paths "--- /dev/null" "Ubuntu")
+          (wsl-translate-log-paths "+++ /dev/null" "Ubuntu")))
+  => ("--- /dev/null"
+      "+++ /dev/null"))
+
 (deftest wsl-translate-log-paths-file-uri ()
   "file: URI の中の Linux パスも翻訳する (#450)
 
