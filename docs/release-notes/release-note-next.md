@@ -57,6 +57,21 @@ xyzzy リリースノート
     kotlin・clojure・scheme・ruby・php のようにモード自体が無い言語は
     対象外。
 
+  * CLI エージェントとの cockpit workflow の実測プローブ
+    `misc/cockpit-probe.l` と実機ランナー `tools/cockpit-probe-run.sh`
+    を追加した。`make-process :terminal t` の spawn/input/output/resize/
+    Unicode、ANSI state、agent.l のコンテキスト送信と diff レビュー、
+    外部変更検知と `agent-revert-changed` を windows-native と WSL の
+    2 コンテキストで 1 チェック 1 行の証跡として採取する。stdio を
+    汚染しない detached 起動では `xyzzy-batch` でも ConPTY roundtrip、
+    ANSI state、resize、terminal key input、Unicode、agent-send-text が
+    windows/WSL 両方で通ることを実測した。runner から stdin/stdout
+    を継承する起動では、ConPTY child に非 console handle が残って
+    出力が xyzzy の stdout 側へ逃げる比較証跡も残す。製品側の修正はまだ
+    入れていない。再現方法と batch/headless で測れる範囲の整理は
+    `docs/dev/cockpit-probe.md`。Wine/CI で動くハーネス検査は
+    `unittest/cockpit-probe-tests.l` に固定した。
+
   * 言語開発体験の実測プローブ `misc/dx-probe.l` と実機ランナー
     `tools/dx-probe-run.sh` を追加した。10 言語 (java, kotlin, scheme,
     lisp, clojure, rust, typescript, php, ruby, python) のサンプル
