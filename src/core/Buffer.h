@@ -45,6 +45,7 @@ extern const wcolor_index_name wcolor_index_names[];
 # define MAX_FOLD_WIDTH 30000
 
 struct Buffer;
+class Terminal;
 
 class syntax_info;
 
@@ -563,6 +564,12 @@ struct Buffer
 
   int b_narrow_depth;
   int b_last_narrow_depth;
+
+  /* 端末エミュレータの画面。子プロセスが終わっても残すので、Process では
+     なくバッファが持つ。同じバッファでは生きているサブプロセスがある間
+     make-process が次の作成を止めるので、差し替え時に使い中の格子を
+     捨てることはない。 */
+  Terminal *b_terminal;
 
 # define Buffer_gc_start lbp
   lisp lbp;

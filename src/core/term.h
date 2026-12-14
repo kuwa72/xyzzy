@@ -246,6 +246,11 @@ public:
   void clipboard_clear () { t_clip_pending = 0; }
 };
 
+/* バッファが持つ端末画面を差し替え、古い方を捨てる。NULL で画面だけを
+   捨てる。同じバッファでは既にサブプロセスが走っていると make-process が
+   止めるので、生きているプロセスが使っている格子をここで捨てることはない。 */
+void replace_buffer_terminal (Buffer *bp, Terminal *term);
+
 // Convert an lChar key to VT100 escape sequence bytes.
 // Returns number of bytes written (0 if key not handled).
 int terminal_key_to_bytes (const Terminal *term, lChar key, char *buf, int bufsize);

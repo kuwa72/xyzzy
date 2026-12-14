@@ -9,6 +9,40 @@
 
 #include <vector>
 
+static int
+lisp_string_ieq_ascii (lisp s, const char *ascii)
+{
+  size_t l = strlen (ascii);
+  if (xstring_length (s) != int (l))
+    return 0;
+  const ucs4_t *p = xstring_contents (s);
+  for (size_t i = 0; i < l; i++)
+    {
+      unsigned a = p[i];
+      unsigned b = (unsigned char)ascii[i];
+      if (a >= 'A' && a <= 'Z')
+        a += 'a' - 'A';
+      if (b >= 'A' && b <= 'Z')
+        b += 'a' - 'A';
+      if (a != b)
+        return 0;
+    }
+  return 1;
+}
+
+static int
+environ_specified_ci (lisp lenv, const char *name)
+{
+  for (lisp le = lenv; consp (le); le = xcdr (le))
+    {
+      lisp x = xcar (le);
+      if (consp (x) && stringp (xcar (x))
+          && lisp_string_ieq_ascii (xcar (x), name))
+        return 1;
+    }
+  return 0;
+}
+
 /* The environment block handed to CreateProcessW. It is UTF-16 throughout:
    an entry may hold a pathname, and the ANSI block this class used to build
    alongside was dead code that squeezed those through CP932. */
@@ -28,7 +62,7 @@ public:
       xfree (e_buf);
       xfree (e_env);
     }
-  void setup (lisp);
+  void setup (lisp, int terminal_defaults = 0);
   const wchar_t *wstr () const {return e_env;}
 };
 
@@ -67,7 +101,7 @@ EnvStrings::set (wchar_t **nb, wchar_t **&ne, wchar_t *b, lisp var, lisp val) co
 }
 
 void
-EnvStrings::setup (lisp lenv)
+EnvStrings::setup (lisp lenv, int terminal_defaults)
 {
   size_t n = 0, l = 0;
   for (lisp le = lenv; consp (le); le = xcdr (le), n++)
@@ -98,6 +132,8 @@ EnvStrings::setup (lisp lenv)
 
   for (wchar_t **e = _wenviron; *e; e++, n++)
     ;
+  if (terminal_defaults)
+    n += 2;                     /* 使わなくても枠だけは安い */
 
   size_t lb = l * sizeof (wchar_t);
   lb = (lb + sizeof (wchar_t *) - 1) / sizeof (wchar_t *) * sizeof (wchar_t *);
@@ -112,6 +148,19 @@ EnvStrings::setup (lisp lenv)
     {
       lisp x = xcar (le);
       b = set (nb, ne, b, xcar (x), xcdr (x));
+    }
+
+  /* xyzzy の端末エミュレータは xterm 系の 256 色 / truecolor を解釈する。
+     親プロセスの TERM は外側の端末のものなので、ConPTY の子にはこちらを
+     広告する。`:environ' で名前を挙げた場合 (nil で消す場合も) は利用者の
+     指定を優先し、既定値を復活させない。static の文字列を指すので b は
+     進めなくてよい。 */
+  if (terminal_defaults)
+    {
+      if (!environ_specified_ci (lenv, "TERM"))
+        set (nb, ne, (wchar_t *)L"TERM=xterm-256color");
+      if (!environ_specified_ci (lenv, "COLORTERM"))
+        set (nb, ne, (wchar_t *)L"COLORTERM=truecolor");
     }
 
   for (int d = 0; d < 26; d++)
@@ -925,7 +974,8 @@ public:
     {
       if (p_hpc)
         pClosePseudoConsole (p_hpc);
-      delete p_term;
+      /* p_term はバッファが持つ。子が終わっても画面を残すので、Process の
+         寿命に合わせて捨てない。 */
     }
   void create (lisp command, lisp execdir, const wchar_t *env);
   virtual void wait_terminate ();
@@ -1002,14 +1052,26 @@ ConPtyProcess::create (lisp command, lisp execdir, const wchar_t *env)
   pInitializeProcThreadAttributeList (NULL, 1, 0, &attr_size);
   LPPROC_THREAD_ATTRIBUTE_LIST attr_list =
     (LPPROC_THREAD_ATTRIBUTE_LIST)alloca (attr_size);
-  pInitializeProcThreadAttributeList (attr_list, 1, 0, &attr_size);
-  pUpdateProcThreadAttribute (attr_list, 0, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
-                              p_hpc, sizeof (XHPCON), NULL, NULL);
+  if (!pInitializeProcThreadAttributeList (attr_list, 1, 0, &attr_size)
+      || !pUpdateProcThreadAttribute (attr_list, 0,
+                                      PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE,
+                                      p_hpc, sizeof (XHPCON), NULL, NULL))
+    file_error (GetLastError ());
 
   MY_STARTUPINFOEXW siex;
   ZeroMemory (&siex, sizeof siex);
   siex.StartupInfo.cb = sizeof siex;
   siex.lpAttributeList = attr_list;
+  /* xyzzy 自身の stdin/stdout/stderr がリダイレクトされていても、それを
+     ConPTY の子へ引き継がせない。引き継ぐと子の出力は pty を通らず親の
+     stdout へ出て、端末画面には初期化シーケンスだけが残る (xyzzy-batch
+     をパイプ越しに動かしたときに実際に起きる)。ハンドル値 0 を指定する
+     のは node-pty 等と同じで、子には pseudoconsole 側の標準ハンドルを
+     作らせる。 */
+  siex.StartupInfo.dwFlags |= STARTF_USESTDHANDLES;
+  siex.StartupInfo.hStdInput = 0;
+  siex.StartupInfo.hStdOutput = 0;
+  siex.StartupInfo.hStdError = 0;
 
   /* Phase 3: ucs4 command → UTF-16 cmdline buffer. */
   wchar_t *cmdline_w = (wchar_t *)alloca (i2wl (command) * sizeof (wchar_t));
@@ -1035,8 +1097,10 @@ ConPtyProcess::create (lisp command, lisp execdir, const wchar_t *env)
   CloseHandle (pi.hThread);
   p_process.fix (pi.hProcess);
 
-  // Create terminal emulator
+  // Create terminal emulator.  The buffer owns it so the final screen remains
+  // reviewable after the child process and this Process object are gone.
   p_term = new Terminal (size.Y, size.X);
+  replace_buffer_terminal (p_bufp, p_term);
 
   // Disable fold-width — terminal handles wrapping
   p_bufp->b_fold_columns = Buffer::FOLD_NONE;
@@ -1546,8 +1610,11 @@ Fmake_process (lisp command, lisp keys)
     x = find_keyword (Knewline_code, keys);
   eol_code eol = process_eol_code (x);
 
+  int use_conpty = (find_keyword (Kterminal, keys) != Qnil
+                    && conpty_available ());
+
   EnvStrings env;
-  env.setup (find_keyword (Kenviron, keys));
+  env.setup (find_keyword (Kenviron, keys), use_conpty);
 
   lisp lshow = find_keyword (Kshow, keys);
   int show = show_window_parameter (lshow, SW_SHOWNORMAL);
@@ -1561,6 +1628,11 @@ Fmake_process (lisp command, lisp keys)
   xprocess_outcode (process) = outcode;
   xprocess_eol_code (process) = eol;
 
+  /* 終わった端末の画面は残しておくが、同じバッファで次のプロセスを始めた
+     ときは新しい出力の邪魔になるので畳む。ConPty なら create がすぐ新しい
+     格子を置く。 */
+  replace_buffer_terminal (bp, 0);
+
   /* **ConPty は頼まれたときだけ使う** (issue #250)。
 
      以前は使える環境では常に ConPty で、出力は端末エミュレータへ入って
@@ -1571,7 +1643,7 @@ Fmake_process (lisp command, lisp keys)
      頼まれなければ ConPty より前からある生パイプの経路 (`NormalProcess`)
      を使う。**そちらはバッファへ挿入し、フィルタも呼ぶ。** */
   Process *pr;
-  if (find_keyword (Kterminal, keys) != Qnil && conpty_available ())
+  if (use_conpty)
     {
       ConPtyProcess *cp = new ConPtyProcess (bp, process, Process::make_process_marker (bp));
       try
@@ -1767,12 +1839,12 @@ find_conpty_process (const Buffer *bp)
   return 0;
 }
 
-// Return the Terminal* for a buffer's ConPTY process, or NULL.
+// Return the Terminal screen owned by a buffer, or NULL.  This deliberately
+// does not require a live process: the final screen stays reviewable after exit.
 Terminal *
 buffer_terminal (const Buffer *bp)
 {
-  ConPtyProcess *cp = find_conpty_process (bp);
-  return cp ? cp->term () : 0;
+  return bp->b_terminal;
 }
 
 // Send raw data to the buffer's ConPTY process.

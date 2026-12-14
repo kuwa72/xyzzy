@@ -76,6 +76,15 @@ Terminal::~Terminal ()
 }
 
 void
+replace_buffer_terminal (Buffer *bp, Terminal *term)
+{
+  Terminal *old = bp->b_terminal;
+  bp->b_terminal = term;
+  if (old != term)
+    delete old;
+}
+
+void
 Terminal::init_tabs ()
 {
   for (int i = 0; i < t_cols; i++)
