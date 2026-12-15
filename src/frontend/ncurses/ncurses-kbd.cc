@@ -27,7 +27,12 @@ send_key_to_terminal (const Buffer *bp, Terminal *term, int ret, wint_t wch)
   char buf[16];
   int len = terminal_key_to_bytes (term, c, buf, sizeof buf);
   if (len > 0)
-    return buffer_terminal_send (bp, buf, len);
+    {
+      int sent = buffer_terminal_send (bp, buf, len);
+      if (sent)
+        term->note_user_input (terminal_input_submit_p (buf, len));
+      return sent;
+    }
   return 0;
 }
 

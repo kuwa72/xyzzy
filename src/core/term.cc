@@ -46,7 +46,10 @@ Terminal::Terminal (int rows, int cols)
       t_scrollback (0), t_scrollback_cols (cols),
       t_scrollback_count (0), t_scrollback_head (0),
       t_scrollback_offset (0),
-      t_dirty (1), t_palette (0), t_osc_len (0), t_clip_pending (0),
+      t_dirty (1),
+      t_output_serial (0), t_output_bytes (0),
+      t_attention_serial (0), t_input_serial (0), t_submit_serial (0),
+      t_palette (0), t_osc_len (0), t_clip_pending (0),
       t_reply_len (0),
       t_mouse_mode (0), t_mouse_sgr (0), t_bracketed_paste (0),
       t_focus_events (0)
@@ -1006,6 +1009,15 @@ Terminal::handle_osc ()
 
   switch (code)
     {
+    case 9:                         /* iTerm2/WezTerm/Windows Terminal */
+    case 99:                        /* kitty */
+    case 777:                       /* Ghostty/urxvt/Warp */
+      /* CLI agent (devin はこれらと BEL を併用する) が「終わった / 入力待ち」
+         を表すために出す通知。xyzzy 自体はデスクトップ通知へ転送しないが、
+         agent モードが mode line 表示へ使えるよう観測だけは残す。 */
+      t_attention_serial.fetch_add (1);
+      return;
+
     case 4:
       break;
     case 10: slot = 256; break;
@@ -1134,6 +1146,13 @@ xterm_modifier (lChar lc)
   if (lc & LCMOD_META)  m |= 2;
   if (lc & LCMOD_CTRL)  m |= 4;
   return m ? m + 1 : 0;
+}
+
+int
+terminal_input_submit_p (const char *data, int len)
+{
+  return ((memchr (data, '\r', len) != 0)
+          || (memchr (data, '\n', len) != 0));
 }
 
 int
@@ -1381,6 +1400,12 @@ Terminal::sync_to_buffer (Buffer *bp, Window *wp)
 void
 Terminal::feed (const u_char *data, int len)
 {
+  if (len > 0)
+    {
+      t_output_serial.fetch_add (1);
+      t_output_bytes.fetch_add (uint64_t (len));
+    }
+
   /* アプリが CSI ?2026h を送ったまま (バグで) l を送らずに黙り込むと、
      再描画がここで止まったまま二度と表示に出なくなる。仕様自体が
      「端末側で妥当な時間内に強制解除しろ」と言っているので、次に何か
@@ -1445,7 +1470,7 @@ Terminal::feed (const u_char *data, int len)
                 case '\r': carriage_return (); break;
                 case '\b': backspace (); break;
                 case '\t': tab (); break;
-                case '\a': break;
+                case '\a': t_attention_serial.fetch_add (1); break;
                 case 0x0e: case 0x0f: break;
                 }
             }

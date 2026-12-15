@@ -660,6 +660,8 @@
 (si::defun-builtin terminal-scroll-back (process delta))
 (si::defun-builtin terminal-scrollback-line (process index))
 (si::defun-builtin *terminal-feed-for-test (rows cols string))
+(si::defun-builtin terminal-activity (process))
+(si::defun-builtin *terminal-activity-for-test (string))
 (si::defun-builtin terminal-paste-string (process string))
 (si::defun-builtin terminal-bracketed-paste-p (process))
 (si::defun-builtin *terminal-key-for-test (key setup))

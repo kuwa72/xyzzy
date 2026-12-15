@@ -248,6 +248,22 @@ index 1111111..0000000
 	    (assert-equal '(97 10 98 10) (nreverse bytes))))
       (ignore-errors (delete-file file)))))
 
+(defun test-git-diff-current-command-args ()
+  ;; 固定文字列はそのまま。agent の baseline diff 用の function があれば
+  ;; refresh ごとに呼び直し、最初の tree object へ固定しない。
+  (let ((*git-diff-command-args* "diff HEAD")
+	(*git-diff-command-args-function* nil))
+    (assert-equal "diff HEAD" (git-diff-current-command-args)))
+  (let ((n 0))
+    (let ((*git-diff-command-args* "diff HEAD")
+	  (*git-diff-command-args-function*
+	   #'(lambda ()
+	       (incf n)
+	       (format nil "diff base current-~D" n))))
+      (assert-equal "diff base current-1" (git-diff-current-command-args))
+      (assert-equal "diff base current-2" (git-diff-current-command-args))
+      (assert-equal 2 n))))
+
 (defun run-git-unit-tests ()
   (format t "Running git & terminal unit tests...~%")
   (test-git-commands-exist)
@@ -268,6 +284,7 @@ index 1111111..0000000
   (test-git-diff-patch-omits-unrelated-mode-change)
   (test-git-diff-deleted-file-patch-keeps-delete-metadata)
   (test-git-diff-write-patch-file-uses-lf)
+  (test-git-diff-current-command-args)
   (format t "All git & terminal unit tests PASSED.~%"))
 
 (run-git-unit-tests)

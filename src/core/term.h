@@ -4,6 +4,7 @@
 #ifndef TERM_H
 #define TERM_H
 
+#include <atomic>
 #include <chrono>
 #include <stdint.h>
 
@@ -128,6 +129,17 @@ class Terminal
   // Dirty tracking
   int t_dirty;
 
+  /* agent などが端末出力を Lisp 側から観測するためのカウンタ。
+     画面の意味内容ではなく「出力が来た」「通知制御列が来た」「利用者入力を
+     pty へ送った」という事実だけを持つ。中身を Lisp へ copying しないので、
+     TUI の出力を丸ごと複製する必要がない。win32 では出力 reader thread が
+     feed し GUI thread が読むので atomic にする。 */
+  std::atomic<uint32_t> t_output_serial;
+  std::atomic<uint64_t> t_output_bytes;
+  std::atomic<uint32_t> t_attention_serial;
+  std::atomic<uint32_t> t_input_serial;
+  std::atomic<uint32_t> t_submit_serial;
+
   // Internal
   TermCell *cell (int row, int col) { return &t_screen[row * t_cols + col]; }
   void clear_cell (TermCell *c);
@@ -238,6 +250,18 @@ public:
   int bracketed_paste_p () const { return t_bracketed_paste; }
   int focus_events_p () const { return t_focus_events; }
 
+  uint32_t output_serial () const { return t_output_serial.load (); }
+  uint64_t output_bytes () const { return t_output_bytes.load (); }
+  uint32_t attention_serial () const { return t_attention_serial.load (); }
+  uint32_t input_serial () const { return t_input_serial.load (); }
+  uint32_t submit_serial () const { return t_submit_serial.load (); }
+  void note_user_input (int submit_p)
+    {
+      t_input_serial.fetch_add (1);
+      if (submit_p)
+        t_submit_serial.fetch_add (1);
+    }
+
   /* OSC 52 クリップボード書き込み。feed() 後、他の OSC が来る前に
      読むこと (t_osc は次の OSC 開始で上書きされる) — reply_data() と
      同じ「feed() のたびに一度だけドレインする」約束。 */
@@ -254,6 +278,10 @@ void replace_buffer_terminal (Buffer *bp, Terminal *term);
 // Convert an lChar key to VT100 escape sequence bytes.
 // Returns number of bytes written (0 if key not handled).
 int terminal_key_to_bytes (const Terminal *term, lChar key, char *buf, int bufsize);
+
+/* key 入力に CR/LF (submit相当) が含まれるか。bracketed paste は貼り付けで
+   あって実行ではないので、この判定には通さない。 */
+int terminal_input_submit_p (const char *data, int len);
 
 /* マウスイベントを報告バイト列にする。row / col は 0 起算。
    kind: 0 = press、1 = release、2 = move (drag)。

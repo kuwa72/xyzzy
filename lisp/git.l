@@ -146,6 +146,7 @@ pathspec は必ずこの形に寄せる。ROOT 外なら FILE をそのまま返
 
 (defvar *git-diff-root* nil)
 (defvar *git-diff-command-args* nil)
+(defvar *git-diff-command-args-function* nil)
 
 (defun git-diff-mode ()
   (setq mode-name "Git-Diff")
@@ -156,6 +157,7 @@ pathspec は必ずこの形に寄せる。ROOT 外なら FILE をそのまま返
   (setq kept-undo-information nil)
   (make-local-variable '*git-diff-root*)
   (make-local-variable '*git-diff-command-args*)
+  (make-local-variable '*git-diff-command-args-function*)
   (setq buffer-read-only t))
 
 ;;; ------------------------------------------------------------------
@@ -407,19 +409,30 @@ typechange は逆適用の意味が hunk を越えるので nil を返す。"
 	    (goto-line line))
 	(message "Source file does not exist: ~A" full-path)))))
 
+(defun git-diff-current-command-args ()
+  "refresh で実行する diff 引数を返す。
+動的な差分は function が現在値を作り、通常は固定文字列をそのまま返す。"
+  (if *git-diff-command-args-function*
+      (funcall *git-diff-command-args-function*)
+    *git-diff-command-args*))
+
 (defun git-diff-refresh ()
-  "diff バッファを、作ったときと同じ git diff コマンドで更新する。"
+  "diff バッファを、作ったときと同じ git diff コマンドで更新する。
+*git-diff-command-args-function* があれば毎回それへ聞く。agent の
+baseline diff のように、同じ基準へ対する現在値を refresh のたびに
+取り直す必要がある表示を、固定文字列へ潰さないためである。"
   (interactive)
-  (unless (and *git-diff-root* *git-diff-command-args*)
-    (message "No git diff command is associated with this buffer")
-    (return-from git-diff-refresh nil))
-  (let ((pos (point)))
-    (git-run-command-to-buffer (buffer-name (selected-buffer))
-			       *git-diff-command-args*
-			       *git-diff-root*
-			       nil)
-    (git-diff-mode)
-    (goto-char (min pos (point-max)))))
+  (let ((args (git-diff-current-command-args)))
+    (unless (and *git-diff-root* args)
+      (message "No git diff command is associated with this buffer")
+      (return-from git-diff-refresh nil))
+    (let ((pos (point)))
+      (git-run-command-to-buffer (buffer-name (selected-buffer))
+				 args
+				 *git-diff-root*
+				 nil)
+      (git-diff-mode)
+      (goto-char (min pos (point-max))))))
 
 (defun git-diff-write-patch-file (patch)
   "PATCH を BOM 無し UTF-8・LF 改行の一時ファイルに書き、その名前を返す。
@@ -516,6 +529,7 @@ loop が見ている working tree とは別物なので、ここでは用意し�
     (git-diff-mode)
     (setq *git-diff-root* root)
     (setq *git-diff-command-args* args)
+    (setq *git-diff-command-args-function* nil)
     (goto-char (point-min))
     (message "Git diff for ~A (n/p:hunks, RET:source, r:revert hunk, g:refresh)"
 	     (or target-file root))))
